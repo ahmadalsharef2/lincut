@@ -14,9 +14,12 @@
     "build": "npm run build:renderer && npm run build:electron",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "start": "npm run build && env -u ELECTRON_RUN_AS_NODE electron .",
+    "start:built": "env -u ELECTRON_RUN_AS_NODE electron .",
     "test": "vitest run",
-    "dist": "npm run build && electron-builder --linux AppImage deb",
-    "test:e2e": "node tests/e2e/smoke.mjs"
+    "test:e2e": "node tests/e2e/run.mjs",
+    "test:smoke": "node tests/e2e/smoke.mjs",
+    "gen:fixtures": "node tests/fixtures/gen.mjs",
+    "dist": "npm run build && electron-builder --linux AppImage deb"
   },
   "dependencies": {
     "immer": "^11.2.10",

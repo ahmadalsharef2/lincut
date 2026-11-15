@@ -4,7 +4,7 @@ LinCut is an **original** desktop video editor for Linux in the same class as Ca
 
 The supporting detail lives in [`RESEARCH.md`](./RESEARCH.md): exact ffmpeg commands, measured numbers, GLSL code and CapCut behaviour. Section references like "R§12.4" point there.
 
-**Status:** frozen for implementation. Contracts marked **FROZEN** may change only with architect sign-off, recorded in `docs/CHANGES.md`.
+**Status:** frozen for implementation (revision 2, after the pre-M0 completeness and architecture review; §18 lists every change and the measurements behind them). Contracts marked **FROZEN** may change only with architect sign-off, recorded in `docs/CHANGES.md`.
 
 **Branding rule:** never use CapCut's name, logo, icons, colours, preset names, assets, fonts or music. LinCut has its own name, palette, icons (Lucide), preset names and assets (original, CC0 or OFL only).
 
@@ -36,6 +36,7 @@ The supporting detail lives in [`RESEARCH.md`](./RESEARCH.md): exact ffmpeg comm
 15. [P0 content catalog](#15-p0-content-catalog)
 16. [Acceptance tests (P0)](#16-acceptance-tests-p0)
 17. [Risks and mitigations](#17-risks-and-mitigations)
+18. [Revision notes](#18-revision-notes)
 
 ---
 
@@ -47,32 +48,32 @@ Everything runs **offline**. AI features are optional and detected at runtime: t
 
 | ID | Feature | Notes |
 |---|---|---|
-| F01 | **Home screen** | "Create project" (with 16:9 / 9:16 / 1:1 quick starts); project grid/list with cover, name, duration, resolution and modified time; search; sort; open; rename; duplicate; move to Trash (restore or purge; auto-purge after 30 days) |
+| F01 | **Home screen** | "Create project" (with 16:9 / 9:16 / 1:1 quick starts); project grid/list with cover, name, duration, resolution and modified time; search; sort; open; rename; duplicate; show in folder; move to Trash (restore or purge; auto-purge after 30 days) |
 | F02 | **Project save/load + autosave** | JSON project folder; autosave 2 s after the last change (and at least every 10 s during continuous edits); atomic writes; rolling snapshots; Ctrl+S; schema version + migrations; clean recovery after a crash |
 | F03 | **Import** | File dialog (Ctrl+I), drag-and-drop from the file manager onto the asset panel or timeline, and folders (recursive, by extension). ffprobe metadata. Asset grid with thumbnail, duration badge and "Added" badge. Type filter. Missing-media banner and relink |
-| F04 | **Edit-friendly preview copies** | Automatic background transcode for media Chromium cannot decode or seek well: HEVC, ProRes, DNxHD, MPEG-4 Part 2, VFR, >1080p, 10-bit, long GOP, or unsupported audio. The clip is usable at once and shows a progress overlay until the copy is ready. Export always reads the originals |
+| F04 | **Edit-friendly preview copies** | Automatic background transcode for media Chromium cannot decode or seek well: HEVC, ProRes, DNxHD, MPEG-4 Part 2, VFR, >1080p, 10-bit, long GOP, interlaced, HDR, content-trimming MP4 edit lists or Matroska without Cues. Copies are video-only; audio Chromium cannot decode gets a derived WAV. The clip is usable at once: while the copy is made it previews from the original when Chromium can decode it (only long-GOP, >1080p or VFR), otherwise it shows a placeholder with a progress overlay. HDR (PQ/HLG, e.g. iPhone footage) is tone-mapped to SDR by the same filter chain in the copy and in export. Export always reads the originals |
 | F05 | **Track model** | Magnetic main track; unlimited overlay video tracks; text, sticker, effect, filter and adjustment tracks; audio tracks. Tracks are created by drop and empty tracks are removed automatically. Per-track lock, hide and mute |
 | F06 | **Drag-and-drop editing** | Asset → timeline (ghost preview, insert on the main track, new track above/below); "+" on an asset card adds at the playhead; move clips within and across tracks; drop an effect or filter onto a clip to apply it to that clip only |
 | F07 | **Clip operations** | Split (Ctrl+B, blade tool B, split all Ctrl+Shift+B); trim by edge handles; delete; ripple delete; delete left/right of the playhead (Q/W); duplicate (Ctrl+D); copy/cut/paste |
 | F08 | **Magnet, snapping, linkage** | Main-track magnet (P), auto snapping (N, 8 px; hold Alt to suspend), linkage (`) |
 | F09 | **Undo/redo** | Ctrl+Z / Ctrl+Shift+Z (and Ctrl+Y); one step per gesture; 200-step history |
 | F10 | **Timeline navigation** | Ruler scrub; playhead; zoom (Ctrl+wheel, Ctrl+=/−, slider, Shift+Z fit); horizontal and vertical scroll; follow the playhead during playback; filmstrips and waveforms |
-| F11 | **Preview playback with A/V sync** | Play/pause (Space), frame step (←/→), jump ±5 frames (Shift+←/→), Home/End, previous/next cut (↑/↓), shuttle J/K/L, quality (Full/½/¼), full screen (Ctrl+Shift+F). The audio clock is master; drift ≤ 1 frame |
+| F11 | **Preview playback with A/V sync** | Play/pause (Space), frame step (←/→), jump ±5 frames (Shift+←/→), Home/End, previous/next cut (↑/↓), shuttle J/K/L, quality (Full/½/¼), full screen (Ctrl+Shift+F). The audio clock is master; drift ≤ 1 frame. A per-machine **A/V offset** setting (±500 ms) compensates Bluetooth/HDMI output latency |
 | F12 | **Transform** | Position, scale (uniform plus stretch X/Y), rotation, opacity, crop (dialog with ratio presets), flip H/V, rotate 90°. On-canvas gizmo with centre and edge snap guides |
 | F13 | **Keyframes** | Diamond buttons on every animatable property; prev/next keyframe; keyframe diamonds on timeline clips (click to seek, drag to retime); easing per keyframe: Linear, Ease in, Ease out, Ease in-out, Hold. Auto-key when a property already has keys |
 | F14 | **Speed** | Constant 0.1×–100× with a linked duration field and "Preserve pitch" |
 | F15 | **Audio basics** | Volume −60…+20 dB (keyframeable), fade in/out, clip mute, track mute, waveforms, a volume line on audio clips |
-| F16 | **Text** | Add text (T, or the Text tab); edit in the inspector or inline on canvas (double-click). Font family (bundled + system), weight, size, italic, underline, case, colour + opacity, letter spacing, line height, alignment, wrap width. Stroke; background box (colour, opacity, radius, padding); shadow (colour, opacity, blur, distance, angle). In/Out/Loop animations (catalog §15.4) |
-| F17 | **Stickers (emoji)** | Emoji picker (about 300 curated emoji in 9 categories, plus search) drawn with Noto Color Emoji; transform/opacity/blend/keyframes; In/Out/Loop animations |
+| F16 | **Text** | Add text (T, or the Text tab); edit in the inspector or inline on canvas (double-click). Font family (bundled + system, with a missing-font banner), weight, size, italic, underline, strikethrough, case, colour + opacity, letter spacing, line height, alignment, wrap width. Stroke; background box (colour, opacity, radius, padding); shadow (colour, opacity, blur, distance, angle). In/Out/Loop animations (catalog §15.4). Arabic/RTL and other complex scripts shape correctly, including inside per-unit animations |
+| F17 | **Stickers (emoji)** | Emoji picker (about 300 curated emoji in 9 categories, plus search) drawn with the bundled Noto Color Emoji (COLRv1, §10.6); transform/opacity/blend/keyframes; In/Out/Loop animations |
 | F18 | **Filters** | 27 original presets (§15.1). Apply per clip, or as a filter clip on a filter track (adjustment-layer scope). Intensity 0–100, keyframeable |
-| F19 | **Color adjust** | Basic panel: exposure, brightness, contrast, saturation, vibrance, temperature, tint, hue, highlights, shadows, fade, vignette, grain, sharpen. Per clip, or as an adjustment clip. Every slider is keyframeable |
+| F19 | **Color adjust** | Basic panel: exposure, brightness, contrast, saturation, vibrance, temperature, tint, hue, highlights, shadows, whites, blacks, fade, vignette, grain, sharpen. Per clip, or as an adjustment clip. Every slider is keyframeable |
 | F20 | **Effects** | 25 shader effects (§15.2) with 0–100 parameters. Per clip (stackable, ordered) or as an effect clip (scope: everything below) |
 | F21 | **Transitions** | 36 transitions (§15.3), dropped onto a cut between adjacent clips on the same video track. Duration 0.1–5 s (capped by the neighbouring clips), easing, Apply to all |
 | F22 | **Masks** | Linear, mirror, circle, rectangle, heart, star. Centre, size, rotation, feather, round corners, invert. On-canvas handles; keyframeable |
 | F23 | **Blend modes** | Normal, Darken, Multiply, Color burn, Linear burn, Lighten, Screen, Color dodge, Add, Overlay, Soft light, Hard light, Difference, Exclusion, each with opacity |
 | F24 | **Chroma key** | Eyedropper on the preview, similarity, smoothness (edge feather) and spill suppression; keyframeable |
-| F25 | **Canvas** | Aspect presets (Original, 16:9, 9:16, 1:1, 4:3, 3:4, 4:5, 21:9, 2:1, 1.85:1, Custom). "Adapted" follows the first clip. Background: colour, blur (4 levels) or image |
-| F26 | **Export** | MP4 or MOV; H.264 or HEVC. Resolution 480p/720p/1080p/1440p/2160p (short side, follows orientation); fps 24/25/29.97/30/50/59.94/60; bit rate Lower/Recommended/Higher/Custom (kbps, VBR/CBR); AAC 192k. Encoder chain NVENC → VAAPI → libx264/libx265 with automatic fallback. Progress, ETA, cancel, Open folder |
+| F25 | **Canvas** | Aspect presets (Original, 16:9, 9:16, 1:1, 4:3, 3:4, 4:5, 21:9, 2.35:1, 2:1, 1.85:1, Custom). "Adapted" follows the first clip. Background: colour, blur (4 levels) or image, set **per main-track clip** with **Apply to all**; the project default covers clips without an override and main-track gaps |
+| F26 | **Export** | MP4 or MOV; H.264 or HEVC. Resolution 480p/720p/1080p/1440p/2160p (short side, follows orientation); fps 23.976/24/25/29.97/30/50/59.94/60, defaulting to the project fps; bit rate Lower/Recommended/Higher/Custom (kbps, VBR/CBR); AAC 192k. Encoder chain NVENC → VAAPI → libx264/libx265 with automatic fallback, skipping encoders whose size limits the output exceeds (§9.3). Progress, ETA, cancel, Open folder |
 | F27 | **Core shortcuts** | The set marked P0 in §14; disabled while a text field has focus |
 | F28 | **App shell** | Frameless window with our own title bar; resizable panes; settings dialog (defaults, performance, cache, encoders); diagnostics page (GPU, ffmpeg capabilities) |
 
@@ -80,30 +81,38 @@ Everything runs **offline**. AI features are optional and detected at runtime: t
 
 | Area | Features |
 |---|---|
-| Captions | Auto captions with **whisper.cpp** (`whisper-cli`) when present (GPU or CPU build); caption track and transcript list; SRT import/export; word-level karaoke style |
+| Captions | Auto captions with **whisper.cpp** (`whisper-cli`) when present (GPU or CPU build); caption track and transcript list with find/replace and batch styling ("Apply to all"); SRT import/export; word-level karaoke and keyword highlight (model already in v1: `TextClip.words`, `TextClip.runs`) |
 | TTS | **Piper** (binary or `python -m piper`), or **espeak-ng**, or **ffmpeg flite** (whichever is present); inserts an audio clip |
-| Audio | **Remove silences** (silencedetect + margin logic, preview list, undoable); **noise reduction** (afftdn/arnndn presets); normalize loudness (two-pass loudnorm, −14 LUFS); **voice changer** (8 presets, R§11.7); audio crossfade under transitions; voiceover recording |
+| Audio | **Remove silences** (silencedetect + margin logic, preview list, undoable); **noise reduction** (afftdn/arnndn presets); **enhance voice** (highpass + de-esser + compressor + EQ); normalize loudness (two-pass loudnorm, −14 LUFS); **voice changer** (8 presets, R§11.7); **auto ducking** (writes volume keyframes on music under voice clips); audio crossfade under transitions; voiceover recording; an **audio stream picker** for multi-track recordings (OBS). All processing is rendered by ffmpeg into derived files that preview and export both play (D20) |
 | Beats | **Beat markers**: auto (web-audio-beat-detector) and manual; snapping to beats |
-| Clip tools | **Freeze frame** (Shift+F, 3 s); **reverse** (Shift+R, derived reversed media); **extract audio** (Ctrl+Shift+S); replace clip; enable/disable clip (V); group/ungroup (Ctrl+G / Ctrl+Shift+G) |
+| Clip tools | **Freeze frame** (Shift+F, 3 s); **reverse** (Shift+R, derived reversed media); **extract audio** (Ctrl+Shift+S); replace clip; enable/disable clip (V); group/ungroup (Ctrl+G / Ctrl+Shift+G); move to main track; link/unlink; split scenes (ffmpeg `scdet`); show in media |
+| Source preview | Double-click an asset to play it alone in the player; I/O mark a sub-range; dragging or "+" inserts only that range (`insertMediaClip` already takes `sourceIn/sourceOut`; `previewEngine.previewSource`) |
 | Proxies | **Proxy mode** controls: force proxies for all media, proxy resolution 540/720, cache manager |
-| Export | **GIF export**; audio-only export (MP3/WAV/AAC/FLAC); in/out range export |
-| Navigation | **Full shortcut set** with rebinding UI; markers (M…); preview axis (S); in/out points (I/O) |
-| Colour and animation | Video in/out/combo animations; LUT (.cube) import; HSL; curves; colour wheels; keyframe graph editor (Alt+K, Bézier); text glow |
+| Media | HEIC/HEIF photos through `heif-convert` (libheif) when present; animated GIF/WebP/APNG and **alpha video** (VP9 alpha, ProRes 4444, QTRLE) through a separate alpha-matte stream (`SourceTexture.alpha`, §7.3) |
+| Text and stickers | Font import (TTF/OTF/WOFF2 as project assets of kind `font`); justify alignment; rich-text runs (per-word colour/weight); save a text style as a preset; a bundled original sticker pack (shapes, arrows, badges as SVG/PNG; `StickerSource.kind = 'catalog'`) |
+| Export | **GIF export**; audio-only export (MP3/WAV/AAC/FLAC); in/out range export; export selected clips |
+| Navigation | **Full shortcut set** with rebinding UI; markers (M…); preview axis (S); in/out points (I/O, stored in `editor.range`); click the timecode to type a time |
+| Colour and animation | Video in/out/combo animations; LUT (.cube) import; HSL; curves; colour wheels; clarity; Apply to all and save-as-preset for Adjust; keyframe graph editor (Alt+K, Bézier); text glow |
+| Home and projects | Drop files on Home ("Import media to new project"); restore from a snapshot; multi-select manage mode; project package export/import (`.lincut` zip with media) and opening a project folder from the command line |
 | Misc | Cover editor; copy/paste attributes; render queue |
 
 ### P2: later
 
-- Background removal: MediaPipe selfie segmentation live, plus an MODNet HQ bake.
-- Stabilization (vidstab two-pass).
+- Background removal: MediaPipe selfie segmentation live, plus an MODNet HQ bake (both use the alpha-matte stream of P1 alpha video).
+- Stabilization (vidstab two-pass); deflicker and video denoise (hqdn3d/nlmeans), baked as derived media like reverse.
 - Auto reframe (FaceDetector + One-Euro smoothing → keyframes).
 - Speed curves (presets plus a custom curve).
 - Smooth slow-mo (minterpolate, or the RIFE plugin).
-- Compound clips; motion tracking for text and stickers; curved text; text templates.
-- Body effects; retouch; vocal isolation (Demucs).
-- OTIO export; HDR (HLG/PQ) export; AV1 and ProRes export; plugin API; UI localization.
+- Compound clips; motion tracking for text and stickers; curved text; vertical text; text templates; project templates (our own).
+- Body effects; retouch; vocal isolation (Demucs); enhance/upscale (Real-ESRGAN).
+- Transcript-based editing (delete words to cut, filler-word removal); bilingual captions (local translation model); auto lyrics.
+- AutoCut (beat-synced auto edit); long video → shorts (local LLM, optional).
+- Auto adjust and colour match (histogram statistics); pen/custom masks; cutout stroke and glow.
+- A bundled CC0 stock library (backgrounds, overlays, sound effects).
+- OTIO export and import; HDR (HLG/PQ) export; AV1, ProRes and WebM export; plugin API; UI localization.
 
 ### Out of scope
-Cloud sync or spaces, generative AI video/images, copyright check, social upload, avatars or dubbing, CapCut draft import.
+Cloud sync or spaces, generative AI video/images/stickers, AI writer and natural-language editing (EditPilot, script to video), voice characters/cloning and speech to song, relight, licensed music or stock libraries from online services, GIPHY, copyright check, social upload, avatars, dubbing or lip sync, CapCut draft import, and Premiere/Final Cut project import (OTIO in P2 covers interchange).
 
 ---
 
@@ -116,18 +125,23 @@ Cloud sync or spaces, generative AI video/images, copyright check, social upload
 | D1 | **Preview decode uses WebCodecs via mediabunny** in a Worker, never `<video>` elements | Frame-exact `getSample(t)`, deterministic timestamps, one decoder per asset. `<video>` seeks are inexact, each element has its own drifting clock, and HEVC/ProRes fail silently with 0×0 (R§6.3, R§8) |
 | D2 | **Preview files are "preview-safe" originals or edit-friendly transcodes** (H.264, 8-bit 4:2:0, CFR, short GOP, AAC) | Chromium on this machine has software decode only, no HEVC and no ProRes. Short GOP gives 3–6 ms seeks (R§6.4) |
 | D3 | **One compositor (WebGL2) in shared code**, used by both preview and export | Identical pixels for effects, text and transitions. Prevents the "two engines" problem OpenCut hit (R§5.1) |
-| D4 | **YUV→RGB conversion happens in our shader in both paths.** Preview copies decoded `VideoFrame` planes (I420/NV12) with `copyTo`. Export receives `yuv420p` from ffmpeg | Same matrix and range in both, so the golden-frame PSNR test is meaningful (R§10 Color) |
-| D5 | **The audio clock is master**: an `AudioContext`, with `AudioBufferSourceNode`s scheduled from mediabunny `AudioBufferSink` | Never two clocks (OpenCut's drift bug). There is no SharedArrayBuffer/COOP in v1; an AudioWorklet mixer comes in P1 if needed |
+| D4 | **YUV→RGB conversion happens in our shader in both paths.** Preview copies decoded `VideoFrame` planes (I420/NV12) with `copyTo`. Export receives `yuv420p` from ffmpeg. The matrix and range come from one resolved value each: `VideoInfo.effectiveColor` for originals (resolved once at import) and `MediaDerived.preview.color` for preview copies, which the transcode converts to BT.709 limited range | Same matrix and range in both, so the golden-frame PSNR test is meaningful (R§10 Color). Nobody reads `VideoFrame.colorSpace` or re-derives "unknown" in a second place |
+| D5 | **The audio clock is master**: an `AudioContext`, with `AudioBufferSourceNode`s scheduled from mediabunny `AudioBufferSink`. Media time comes from `ctx.getOutputTimestamp()`, interpolated to the rAF time; `performance.now()` is used only for that interpolation and for the degraded clock when the context is not running (§8.3) | Never two clocks (OpenCut's drift bug). `currentTime` alone advances in audio-callback steps (several ms on PipeWire), which jitters the shown frame. There is no SharedArrayBuffer/COOP in v1; an AudioWorklet mixer comes in P1 if needed |
 | D6 | **Export runs in a hidden, Node-enabled `BrowserWindow`** (`export.html`). It spawns ffmpeg decoders and the encoder **directly** and renders on an `OffscreenCanvas` | Zero pixel IPC: invoke tops out at 36 fps for 1080p RGBA (R§6.5). An export crash cannot take down the editor |
 | D7 | **Export readback is YUV420p packed in the final shader pass**, through triple-buffered PBOs, into ffmpeg `-f rawvideo -pix_fmt yuv420p` stdin with drain-aware writes | 2.67× less bandwidth and no swscale; NVENC encodes yuv420p at 266 fps (R§6.5) |
 | D8 | **Export audio is a JS mixer** over per-clip ffmpeg `f32le` decodes, using the **same gain functions as preview**. It writes a temp `.f32` that the encoder muxes | Exact gain/fade/keyframe parity with no huge `volume=` expressions. Audio is fast, so it runs before video |
-| D9 | **Text is Canvas2D**, rasterized by shared code in both windows (same Chromium, same fonts) | HarfBuzz shaping, emoji, RTL; parity guaranteed (R§10 Text) |
+| D9 | **Text is Canvas2D**, laid out and rasterized by shared code in both windows (same Chromium, same fonts). Layout (line breaks, unit boxes) is computed once at the canvas reference scale and reused at every output scale. Rasterization uses CPU canvases (`willReadFrequently: true`, `textRendering: 'geometricPrecision'`). Bundled and imported fonts are registered under namespaced family names (§10.6) | HarfBuzz shaping, emoji, RTL (R§10 Text). Parity is **not** automatic: wrapping at a different pixel size, a GPU-vs-CPU rasterizer, or a same-named system font can each change the result |
 | D10 | **Time is integer flicks** (705,600,000 ticks/s) | Exact for every fps preset and for 44.1/48 kHz (R§9) |
 | D11 | **Normalized store** (Zustand + immer patches), **pure commands** in `shared/commands`, and invariants restored after every command | Testable in Node; undo by patches; parallel work against one contract |
 | D12 | Build: **keep the repo's esbuild (main/preload) + Vite (renderer) setup**, adding `export.html` as a second Vite page | It already works; no migration risk (R§13.1) |
 | D13 | **Editor window is sandboxed** (`sandbox: true`, `contextIsolation: true`). The preload is CJS and has no Buffer | Electron 45 security defaults (R§6.1). The repo currently has `sandbox:false`; W2 flips it |
 | D14 | **Wayland native** (Electron's default). Drop `ozone-platform-hint`; offer an X11 fallback toggle | R§6.7 |
-| D15 | **Strip-types-compatible TS** in `shared/**` and `tests/**`: no `enum`, `namespace` or parameter properties; use `import type`; import local files with explicit `.ts` extensions | `npm test` runs `node --test --experimental-strip-types` |
+| D15 | **Erasable-syntax TS** in `shared/**` and `tests/**`: no `enum`, `namespace` or parameter properties; use `import type`; import local files with explicit `.ts` extensions (`erasableSyntaxOnly` in tsconfig) | The same files are bundled by esbuild (main), Vite (both renderer pages and the worker) and **Vitest** (`npm test` = `vitest run`, already configured in the repo), and Node scripts can type-strip them |
+| D16 | **The main process event loop stays free.** It serves every `media://` byte the preview decodes, so CPU-heavy work (peaks reduction, fingerprints, project JSON) runs in a `worker_threads` worker (`electron/main/workers/cpu.ts`) or in the renderer, and projects cross IPC as JSON strings | A 30 ms stall in main delays Range responses and starves the decoders. Budget: event-loop lag p99 ≤ 10 ms (T-MAINLAG) |
+| D17 | **One conform chain.** `conformFilters(asset, target)` in `shared/ffmpeg-args/media.ts` produces the deinterlace, HDR tone map and colour handling for both preview copies and export decoders, and both conform VFR to the same `conformFps` grid | Preview and export cannot drift apart filter by filter (v1 of this spec deinterlaced and tone-mapped only the preview copy) |
+| D18 | **Frame choice is by conform-grid index.** `sourceFrameIndex(asset, s)` (W1) maps source time to a frame index; the render plan carries it; preview fetches the sample at the slot mid-point; export decoders run with `-copyts`, seek half a slot early and pin the `fps` grid to the stream start (§6.1, §9.4) | "Largest PTS ≤ t" plus positional counting after `-ss` is off by one frame whenever the source time falls inside a frame, and by N frames when the video stream starts after the container (measured, §18.1) |
+| D19 | **Audio channel mapping is explicit** in every ffmpeg audio path (`pan` matrices equal to Web Audio's speaker up/down-mix rules, `shared/render/plan/channels.ts`) | ffmpeg's automatic mono→stereo upmix is −3 dB per channel and Web Audio's is unity (measured); the main test fixture is mono |
+| D20 | **Audio processing that Web Audio cannot reproduce is rendered by ffmpeg into derived WAV files** (time stretch now; denoise, enhance, voice FX and normalize in P1), and preview and export both use them | Re-implementing ffmpeg filters in Web Audio guarantees audible differences; WAV has no codec priming to compensate |
 
 ### 2.2 Process model
 
@@ -150,6 +164,11 @@ Cloud sync or spaces, generative AI video/images, copyright check, social upload
 ```
 
 - **Editor window:** `BrowserWindow({ frame: false, titleBarStyle: 'hidden', width: 1600, height: 960, minWidth: 1100, minHeight: 680, backgroundColor: '#0F1013', webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, webgl: true, backgroundThrottling: true } })`. It loads `http://localhost:5199/` in dev and `app://ui/index.html` in production.
+  - Call `Menu.setApplicationMenu(null)` before creating any window. Electron's default menu binds Ctrl+W (close window), Ctrl+R (reload) and Ctrl+= / Ctrl+− (page zoom), which would beat Back-to-Home, the Speed tab and timeline zoom (§14). DevTools opens with F12 in dev builds only.
+  - `webContents.setVisualZoomLevelLimits(1, 1)` disables pinch zoom. UI scale goes only through `settings.uiScale`.
+  - `app.requestSingleInstanceLock()`: a second launch forwards its arguments to the first instance (`app:open-project`) and exits, so two processes never write the same project or cache.
+- **Repo state at M0:** the scaffold has `electron/main.ts` and `electron/preload.ts` (bundled by `scripts/build-electron.mjs` to `dist-electron/main.js` and `dist-electron/preload.cjs`), `sandbox: false`, an `ozone-platform-hint` switch and `loadFile(dist/index.html)`. W2 moves them to `electron/main/index.ts` and `electron/preload/index.ts`, updates the esbuild entry points (output names unchanged, so `package.json#main` stays), and applies D13, D14 and the `app://` loader.
+- **Logs:** main writes `$XDG_STATE_HOME/lincut/logs/main.log` (rotating, 5 × 2 MB). Renderers log through `app.log`. Every ffmpeg failure records its argument list and the last 64 KB of stderr. The diagnostics "Copy report" includes the log tail.
 - **Export window:** `BrowserWindow({ show: false, width: 64, height: 64, webPreferences: { nodeIntegration: true, contextIsolation: false, sandbox: false, backgroundThrottling: false } })`. It loads `…/export.html?job=<id>`.
   - It may only load our bundled page: `will-navigate` is blocked and window opening is denied.
   - Node modules are reached through `window.require` (`src/export-window/node.ts`) so that Vite does not try to bundle them.
@@ -183,38 +202,49 @@ video-editor/
 │  │  ├─ index.ts            entry: switches, scheme registration, app lifecycle         [W2]
 │  │  ├─ windows.ts          editor window, frameless, bounds persistence                 [W2]
 │  │  ├─ protocols.ts        app:// (static dist) + media:// (Range 206, allowlist, CORS) [W2]
-│  │  ├─ ipc.ts              registers every handler from §11, validates senders          [W2]
-│  │  ├─ paths.ts            XDG/data/cache/config paths + env overrides                 [W2]
+│  │  ├─ ipc.ts              router + sender validation; registers every §11 handler
+│  │  │                      (export:* through export/host.ts registerExportIpc)          [W2]
+│  │  ├─ paths.ts            XDG data/cache/config/state paths + env overrides            [W2]
 │  │  ├─ settings.ts         settings.json load/save/defaults                             [W2]
+│  │  ├─ log.ts              rotating log in $XDG_STATE_HOME/lincut/logs                  [W2]
 │  │  ├─ projects.ts         ProjectRepository (list/create/load/save/snapshots/trash)    [W2]
 │  │  ├─ capabilities.ts     ffmpeg/encoder/hwaccel/tool probe (cached)                   [W2]
-│  │  ├─ media/              ffmpeg.ts probe.ts fingerprint.ts jobs.ts transcode.ts thumbs.ts
-│  │  │                      peaks.ts audio.ts (stretched) frames.ts fonts.ts service.ts   [W2]
-│  │  └─ export/host.ts      ExportHost: hidden window lifecycle, relay, cancel           [W6]
+│  │  ├─ workers/cpu.ts      worker_threads: peaks reduction, fingerprints, JSON (D16)    [W2]
+│  │  ├─ media/              ffmpeg.ts probe.ts scan.ts (MP4 elst/ctts, Matroska Cues, EXIF)
+│  │  │                      fingerprint.ts jobs.ts transcode.ts thumbs.ts peaks.ts
+│  │  │                      audio.ts (derived WAV: preview audio, stretched, processed)
+│  │  │                      frames.ts fonts.ts service.ts                                [W2]
+│  │  └─ export/host.ts      ExportHost: hidden window lifecycle, relay, cancel, orphans  [W6]
 │  └─ preload/index.ts       contextBridge window.lincut (CJS)                             [W2]
 ├─ shared/
 │  ├─ time.ts                ticks, fps, timecode                                          [W1]
 │  ├─ ipc.ts                 LinCutApi + DTO types (FROZEN)                                [W2]
-│  ├─ model/                 types.ts (FROZEN) defaults.ts ids.ts invariants.ts migrate.ts selectors.ts [W1]
+│  ├─ model/                 types.ts (FROZEN) defaults.ts ids.ts invariants.ts migrate.ts selectors.ts
+│  │                         timemap.ts (§6.1) keyframes.ts easing.ts props.ts color.ts    [W1]
 │  ├─ commands/              clips.ts tracks.ts trim.ts split.ts ripple.ts transitions.ts
 │  │                         keyframes.ts canvas.ts assets.ts normalize.ts index.ts        [W1]
 │  ├─ ffmpeg-args/
-│  │  ├─ media.ts            probe/transcode/thumbs/peaks/stretch/frame arg builders       [W2]
+│  │  ├─ media.ts            probe/transcode/thumbs/peaks/audio/stretch/frame builders,
+│  │  │                      plus the shared conformFilters / atempoChain / panFilter /
+│  │  │                      input() helpers that export.ts imports                        [W2]
 │  │  └─ export.ts           export decoder + encoder arg builders, encoder chain          [W6]
 │  ├─ render/
-│  │  ├─ plan/               types.ts (FROZEN) build-frame.ts build-audio.ts keyframes.ts easing.ts
-│  │  │                      speed.ts layout.ts anim.ts gain.ts                            [W3]
-│  │  ├─ text/               layout.ts rasterize.ts fonts.ts emoji.ts                      [W3]
+│  │  ├─ plan/               types.ts (FROZEN) build-frame.ts build-audio.ts layout.ts
+│  │  │                      anim.ts gain.ts channels.ts color.ts                          [W3]
+│  │  ├─ text/               layout.ts rasterize.ts fonts.ts (the one font loader)
+│  │  │                      segment.ts emoji.ts                                           [W3]
 │  │  └─ gl/                 compositor.ts context.ts programs.ts fbo-pool.ts readback.ts
-│  │                         static-sources.ts shaders/{common,yuv,transform,adjust,blur,blend,
-│  │                         mask,chroma,background,yuv-out}.ts shaders/effects/*.ts
-│  │                         shaders/transitions/*.ts                                      [W4]
+│  │                         static-sources.ts image-decode.ts shaders/{common,yuv,transform,
+│  │                         adjust,blur,blend,mask,chroma,background,yuv-out}.ts
+│  │                         shaders/effects/*.ts shaders/transitions/*.ts                 [W4]
 │  └─ catalog/               filters.ts effects.ts transitions.ts anims.ts emoji.ts fonts.ts [W3]
 ├─ src/                      editor renderer
 │  ├─ main.tsx               bootstrap                                                     [W7]
 │  ├─ app/                   App.tsx (home ↔ editor), EditorScreen.tsx, providers          [W7]
 │  ├─ store/                 project.ts (history) editor.ts playhead.ts media.ts autosave.ts
 │  │                         commands-api.ts                                               [W1]
+│  ├─ actions/               registry.ts app.ts [W7] · edit.ts [W8] · transport.ts [W5] · clip.ts [W9]
+│  ├─ media-cache/           thumb-sheet, peaks and ImageBitmap LRU caches (W7 and W8 use them) [W8]
 │  ├─ engine/                PreviewEngine.ts decode.worker.ts DecodeClient.ts FrameStore.ts
 │  │                         PreviewSources.ts AudioEngine.ts clock.ts                     [W5]
 │  ├─ ui/
@@ -238,7 +268,8 @@ video-editor/
 │  ├─ testing/hooks.ts       window.__lincutTest registry                                  [W7]
 │  └─ export-window/         main.ts node.ts runner.ts video-decoders.ts audio-mix.ts
 │                            encoder.ts export-sources.ts                                  [W6]
-├─ assets/                   fonts/ (OFL .woff2 + licenses), icons/app/                    [W3 fonts, W7 icons]
+├─ assets/                   fonts/ (OFL .woff2 + licenses, incl. the COLRv1 emoji font) [W3]
+│                            icons/app/, samples/ (hover-preview frames)                  [W7]
 ├─ index.html  export.html   [W7] [W6]
 ├─ scripts/                  dev.mjs build-electron.mjs                                    [W2]
 ├─ tests/
@@ -246,13 +277,14 @@ video-editor/
 │  ├─ e2e/harness.mjs        launch helper (strips ELECTRON_RUN_AS_NODE, temp XDG dirs)    [W7]
 │  ├─ e2e/<area>.e2e.mjs     per owner
 │  ├─ fixtures/              existing media + gen.mjs (synthetic fixtures)                 [W2]
-│  └─ golden/                reference PNGs (git-lfs optional)                             [W4]
-├─ package.json  vite.config.ts  tsconfig.json  electron-builder.json                      [W2]
+│  └─ golden/<area>/         reference PNGs per owner: gl/ [W4], text/ [W3], ui/ [W7] (git-lfs optional)
+├─ package.json  tsconfig.json  vite.config.ts  vitest.config.ts  electron-builder.json    [W2]
 └─ THIRD_PARTY_NOTICES.md                                                                  [W4 (gl-transitions), W2 (ffmpeg), W3 (fonts)]
 ```
 
 **Shared-file rule:** a file belongs to exactly one workstream. Anyone needing a change in another stream's file opens a request (a PR comment or `docs/CHANGES.md` entry); the owner makes the change.
-- `package.json`, `vite.config.ts` and `scripts/*` belong to W2. At M0, W2 adds the `mediabunny@1.66.0` dependency, the `export.html` Vite input, and the scripts `test:e2e` (`node tests/e2e/run.mjs`) and `gen:fixtures`.
+- `package.json`, `tsconfig.json`, `vite.config.ts`, `vitest.config.ts` and `scripts/*` belong to W2. At M0, W2 adds the `mediabunny@1.66.0` dependency, the `export.html` Vite input, `erasableSyntaxOnly` in tsconfig, and the scripts `test:e2e` (`node tests/e2e/run.mjs`) and `gen:fixtures`.
+- Shared helpers have one owner and are imported, never copied: ffmpeg helpers (W2, used by W6), the font loader and text layout (W3, used by W5, W6 and W4's static sources), the image decoder (W4, used by W5 and W6), time mapping and keyframe evaluation (W1, used by W3, W5 and W6), media caches (W8, used by W7).
 - `THIRD_PARTY_NOTICES.md` is sectioned, and each owner edits only its own section.
 
 ---
@@ -263,22 +295,24 @@ There are nine workstreams. With eight implementers, one person takes **W3 + W4*
 
 | WS | Name | Owns | Delivers | Depends on |
 |---|---|---|---|---|
-| **W1** | Model & State | `shared/time.ts`, `shared/model/**`, `shared/commands/**`, `src/store/**`, `tests/unit/{model,commands}/**` | Canonical types (copied verbatim from §5 on day 0), defaults, invariants, migrations, every command in §6, history/undo, editor/playhead/media stores, autosave glue, selectors (snap candidates, clips at time, project duration) | — |
-| **W2** | Main process & Media service | `electron/main/**` (except `export/`), `electron/preload/**`, `shared/ipc.ts`, `shared/ffmpeg-args/media.ts`, `scripts/**`, `package.json`, `vite.config.ts`, `electron-builder.json`, `tests/fixtures/gen.mjs`, `tests/unit/{main,media-args}/**` | Windows, protocols, IPC (§11 verbatim), settings, project repository, capabilities, MediaService (probe, fingerprint, job queue, transcode, thumbs, peaks, stretched audio, frame extract, fonts), packaging | W1 types |
-| **W3** | Render plan, Text & Catalog | `shared/render/plan/**`, `shared/render/text/**`, `shared/catalog/**`, `assets/fonts/**`, `tests/unit/{plan,text,catalog}/**` | `buildFramePlan`, `buildAudioPlan`, keyframe eval, easing, speed mapping, layout matrices, anim presets (text/sticker; video P1), gain functions; text layout and rasterizer; emoji; catalog metadata (filters with uber params, effects/transitions param schemas, anims, emoji list, bundled fonts) | W1 types |
-| **W4** | GL Compositor & Shaders | `shared/render/gl/**`, `tests/golden/**`, `tests/e2e/gl.e2e.mjs` | `Compositor` (§7.3), FBO pool, YUV/RGBA source upload helpers, uber colour shader, 25 effects, 36 transitions, 14 blend modes, masks, chroma, background, YUV420 packing for readback, PBO ring, static sources (text/emoji/image textures) | W3 plan types, catalog ids |
-| **W5** | Preview engine & Player | `src/engine/**`, `src/ui/player/**`, `tests/e2e/preview.e2e.mjs` | `PreviewEngine` (§8), decode worker, frame store, `AudioEngine` + clock, playback/shuttle/seek, quality, player panel, transform/mask gizmos, crop dialog, inline text editing, eyedropper, full screen | W1, W3, W4 |
-| **W6** | Export | `electron/main/export/**`, `src/export-window/**`, `export.html`, `shared/ffmpeg-args/export.ts`, `src/ui/export/**`, `tests/e2e/export.e2e.mjs` | ExportHost, ExportRunner, video decoders, encoder with fallback chain, JS audio mixer, export dialog + progress | W1, W2, W3, W4 |
-| **W7** | App shell, Home, Assets, Settings, Shortcuts, Common UI | `src/main.tsx`, `src/app/**`, `src/ui/{theme,common,shell,home,assets,settings}/**`, `src/shortcuts/**`, `src/testing/**`, `index.html`, `assets/icons/**`, `tests/e2e/{harness,run}.mjs`, `tests/e2e/app.e2e.mjs` | Theme tokens (§13.1), the common component kit (**day 1–2, others depend on it**), title bar, pane layout, home screen, asset browser (all tabs), settings and diagnostics, shortcut dispatcher (§14), test hooks and harness | W1, W2 |
-| **W8** | Timeline | `src/ui/timeline/**`, `tests/e2e/timeline.e2e.mjs` | Canvas-drawn timeline (clips, filmstrips, waveforms, keyframe diamonds, transitions chips, ruler, playhead), DOM track headers, toolbar, drag/drop/move/trim/blade/marquee, snapping guides, zoom/scroll, context menu | W1, W5 (playhead), W7 (common) |
-| **W9** | Inspector | `src/ui/inspector/**`, `tests/e2e/inspector.e2e.mjs` | Context-sensitive inspector for every clip type, transition and project details. Property rows with keyframe diamonds. Canvas settings (ratio, background) | W1, W3 catalog, W7 common |
+| **W1** | Model & State | `shared/time.ts`, `shared/model/**`, `shared/commands/**`, `src/store/**`, `tests/unit/{model,commands}/**` | Canonical types (copied verbatim from §5 on day 0), defaults, invariants, migrations, the property registry (`props.ts`: range, default, unit and keyframeability per `AnimProp`), time mapping and frame index (`timemap.ts`, §6.1), keyframe evaluation and easing (`keyframes.ts`, `easing.ts`), colour resolution (`color.ts`), every command in §6, history/undo with coalescing, editor/playhead/media stores, autosave glue, memoized selectors and indexes (snap candidates, clips at time, project duration, per-track and per-asset indexes) | — (reads `shared/catalog` param schemas for Invariant 9) |
+| **W2** | Main process & Media service | `electron/main/**` (except `export/`), `electron/preload/**`, `shared/ipc.ts`, `shared/ffmpeg-args/media.ts`, `scripts/**`, `package.json`, `tsconfig.json`, `vite.config.ts`, `vitest.config.ts`, `electron-builder.json`, `tests/fixtures/gen.mjs`, `tests/unit/{main,media-args}/**` | Windows (menu, single instance), protocols, IPC router (§11 verbatim), settings, logging, project repository, capabilities, CPU worker (D16), MediaService (probe, container scan, fingerprint, job queue, transcode, derived audio, thumbs, peaks, frame extract, fonts), the ffmpeg helpers W6 imports (`conformFilters`, `atempoChain`, `panFilter`, `input()`), packaging | W1 types and `color.ts` |
+| **W3** | Render plan, Text & Catalog | `shared/render/plan/**`, `shared/render/text/**`, `shared/catalog/**`, `assets/fonts/**`, `tests/unit/{plan,text,catalog}/**`, `tests/golden/text/**` | `buildFramePlan`, `buildAudioPlan`, layout matrices, anim presets (text/sticker; video P1), gain functions, channel matrices (D19), ColorAdjust → Uber mapping; text layout at the reference scale, grapheme/word segmentation and rasterizer; the one font loader both windows call; emoji; catalog metadata (filters with uber params, effects/transitions param schemas and default durations, anims, emoji list, bundled fonts) | W1 types, `timemap.ts`, `keyframes.ts`, `easing.ts` |
+| **W4** | GL Compositor & Shaders | `shared/render/gl/**`, `tests/golden/gl/**`, `tests/e2e/gl.e2e.mjs` | `Compositor` (§7.3), FBO pool, YUV/RGBA source upload helpers, uber colour shader, 25 effects, 36 transitions, 14 blend modes, masks, chroma, background, YUV420 packing for readback, PBO ring, static sources (text/emoji/image textures), the image decoder both windows use (`image-decode.ts`) | W3 plan types, catalog ids, text rasterizer |
+| **W5** | Preview engine & Player | `src/engine/**`, `src/ui/player/**`, `src/actions/transport.ts`, `tests/e2e/preview.e2e.mjs` | `PreviewEngine` (§8), decode worker, frame store, `AudioEngine` + clock, playback/shuttle/seek, quality, transport actions, hover tiles for the asset panel (`renderTile`), player panel, transform/mask gizmos, crop dialog, inline text editing, eyedropper, full screen | W1, W3, W4 |
+| **W6** | Export | `electron/main/export/**`, `src/export-window/**`, `export.html`, `shared/ffmpeg-args/export.ts`, `src/ui/export/**`, `tests/e2e/export.e2e.mjs` | ExportHost (its `export:*` handlers, registered by W2's router, and orphan cleanup), ExportRunner, video decoders, encoder with fallback chain, JS audio mixer, debug stills for T-PARITY, export dialog + progress | W1, W2 (ffmpeg helpers), W3, W4 |
+| **W7** | App shell, Home, Assets, Settings, Shortcuts, Common UI | `src/main.tsx`, `src/app/**`, `src/ui/{theme,common,shell,home,assets,settings}/**`, `src/shortcuts/**`, `src/actions/{registry,app}.ts`, `src/testing/**`, `index.html`, `assets/icons/**`, `assets/samples/**`, `tests/golden/ui/**`, `tests/e2e/{harness,run}.mjs`, `tests/e2e/app.e2e.mjs` | Theme tokens (§13.1), the common component kit (**day 1–2, others depend on it**), the actions registry and app actions, the drag-and-drop payload type (`src/ui/common/dnd.ts`), the modal host, title bar, pane layout, home screen, asset browser (all tabs), settings and diagnostics, shortcut dispatcher (§14), test hooks and harness | W1, W2 |
+| **W8** | Timeline | `src/ui/timeline/**`, `src/actions/edit.ts`, `src/media-cache/**`, `tests/e2e/timeline.e2e.mjs` | Canvas-drawn timeline (clips, filmstrips, waveforms, keyframe diamonds, transitions chips, ruler, playhead), DOM track headers, toolbar, drag/drop/move/trim/blade/marquee, snapping guides, zoom/scroll, context menu; the **edit actions** with their target rules (split, delete, ripple delete, Q/W, duplicate, copy/paste, select all/left/right, nudge, magnet/snapping/linkage toggles; §6.3) that the toolbar, menus, context menu and shortcuts share; media caches | W1, W5 (playhead), W7 (common, actions) |
+| **W9** | Inspector | `src/ui/inspector/**`, `src/actions/clip.ts`, `tests/e2e/inspector.e2e.mjs` | Context-sensitive inspector for every clip type, transition and project details. Property rows with keyframe diamonds. Canvas settings (ratio, project and per-clip background). Clip actions (crop, flip, rotate 90°, speed tab, volume ±0.1 dB) | W1, W3 catalog, W7 common |
 
 ### 4.1 Milestones
 - **M0 (day 0–1), contracts:**
   - W1 lands `shared/model/types.ts` and `shared/time.ts` verbatim from §5.
   - W2 lands `shared/ipc.ts` verbatim from §11, plus a preload stub.
   - W3 lands `shared/render/plan/types.ts` verbatim from §7, plus catalog id lists.
-  - W7 lands theme tokens and the empty `EditorScreen` with the 4-pane layout and named slots: `<AssetPanel/> <PlayerPanel/> <Inspector/> <Timeline/>`.
+  - W7 lands theme tokens and the empty `EditorScreen` with the 4-pane layout and named slots: `<AssetPanel/> <PlayerPanel/> <Inspector/> <Timeline/>`, plus the actions registry and the DnD payload type.
+  - W1 also lands `timemap.ts`, `keyframes.ts`, `easing.ts` and `props.ts` by day 2; W3 and W5 build on them.
+  - W2 moves the Electron entry files (§2.2), removes the default menu, and lands the signatures of the shared ffmpeg helpers.
   - Every stream compiles against stubs.
 - **M1 (end of week 1), vertical slice:** import `clip_1080p30.mp4` → main track → play with sound → split → export H.264 with NVENC. This needs W1–W8 minimal paths.
 - **M2 (week 3):** every P0 feature implemented.
@@ -290,7 +324,12 @@ There are nine workstreams. With eight implementers, one person takes **W3 + W4*
 - **Engine (W5 → W7/W8/W9):** `src/engine/index.ts` exports a singleton `previewEngine` (§8.6).
 - **Catalog (W3 → W4/W7/W9):** ids and param schemas come from `shared/catalog`. W4 maps ids to shader programs in `shared/render/gl/shaders/registry.ts`. W4 must implement **exactly** the ids in the catalog, and a unit test checks that the two sets are equal.
 - **Common UI (W7 → W8/W9/W5/W6):** components in `src/ui/common` with the props given in §13.4.
-- **Test hooks (W7 harness; each stream registers):** `registerTestHook(name, fn)` in `src/testing/hooks.ts`. Required hooks: `getProject`, `apply`, `importPaths`, `seek`, `play`, `pause`, `getPlayhead`, `renderStill(t) → {width,height,rgba:Uint8Array}`, `getAvStats()`, `setNextDialogResult`, `startExport(req)`, `waitExport(jobId)`, `exportStill(t) → {width,height,rgba}` (export-runner render without encoding).
+- **Test hooks (W7 harness; each stream registers):** `registerTestHook(name, fn)` in `src/testing/hooks.ts`. Required hooks: `getProject`, `apply`, `importPaths`, `seek`, `play`, `pause`, `getPlayhead`, `renderStill(t) → {width,height,rgba:Uint8Array}`, `getAvStats()`, `setNextDialogResult` (through `window.lincut.test`, §11), `startExport(req)`, `waitExport(jobId)`, `exportStill(t) → {width,height,rgba}`. `exportStill` runs an export with `request.debug.stillsAt = [t]`; the runner writes the pre-encode RGBA to `debug.outDir`, and the hook reads the file from disk (pixels never cross IPC).
+- **Actions (W7 registry; owners register, §3):** every operation reachable from more than one surface (toolbar, menu, context menu, shortcut, inspector button) is an action `{id, label, shortcutHint, enabled(ctx), run(ctx)}`. Surfaces call `runAction(id)` and never re-implement target rules such as "split the selected clips under the playhead, else the top-most unlocked visual clip…".
+- **Modals (W1 store field; owners render):** `editorStore.modal` opens dialogs: `{kind:'crop', clipId}` (W5), `{kind:'export'}` (W6), `{kind:'settings', tab?}` and `{kind:'shortcuts'}` (W7). Any surface can open any dialog without importing it.
+- **Drag-and-drop (W7 type; W8 and W5 are drop targets):** MIME `application/x-lincut-item` carrying `{kind: 'asset'|'effect'|'filter'|'transition'|'text-preset'|'sticker'|'adjustment', id, range?: {in, out}}`. OS file drops arrive as `Files` and go through `media.import` first.
+- **IPC registration:** W2's `ipc.ts` owns the router and sender validation and calls `registerExportIpc(router)` from W6's `export/host.ts`. W6 owns those handlers.
+- **Window close:** W7's shell handles `win:close-requested`: it awaits `autosave.flush()` (W1), then calls `win.close()`.
 
 ---
 
@@ -318,7 +357,8 @@ export const fpsToNumber = (fps: Rational): number => fps.num / fps.den;
 export const frameIndex = (t: Ticks, fps: Rational): number => Math.floor(t / ticksPerFrame(fps) + 1e-9);
 export const frameFloor = (t: Ticks, fps: Rational): Ticks => frameIndex(t, fps) * ticksPerFrame(fps);
 export const frameRound = (t: Ticks, fps: Rational): Ticks => Math.round(t / ticksPerFrame(fps)) * ticksPerFrame(fps);
-/** Snap an arbitrary measured fps (e.g. 29.97003) to the nearest preset; VFR → 30. */
+/** Snap a measured fps (e.g. 29.97003, or a VFR average such as 59.83) to the nearest preset. VFR sources are
+ *  conformed to this same rate (VideoInfo.conformFps), so the canvas grid and the conform grid coincide. */
 export declare function snapFps(measured: number, isVFR: boolean): Rational;
 /** "HH:MM:SS:FF" (FF = frame within second, 0-based). */
 export declare function formatTimecode(t: Ticks, fps: Rational): string;
@@ -346,7 +386,8 @@ export interface Project {
   id: ID;
   name: string;
   createdAt: string;               // ISO 8601
-  modifiedAt: string;              // ISO 8601, set by autosave
+  modifiedAt: string;              // ISO 8601. Autosave writes it into the serialized JSON only, never into the
+                                   // store: setting it in the store would trigger another save and pollute history
   canvas: CanvasSettings;
   assets: Record<ID, MediaAsset>;
   tracks: Record<ID, Track>;
@@ -362,12 +403,13 @@ export interface Project {
   mediaPolicy: 'reference' | 'copy';
 }
 
-export interface EditorPrefs {     // persisted per project, not undoable
+export interface EditorPrefs {     // persisted per project; not undoable, except `magnet` (setMagnet, §6.3)
   magnet: boolean;                 // P   default true
   snapping: boolean;               // N   default true
   linkage: boolean;                // `   default true
   previewAxis: boolean;            // S   default false (P1)
   zoom: number;                    // timeline px per second, default = fit
+  range: { in: Ticks; out: Ticks } | null;   // I/O marks (P1 UI); null = none
 }
 
 export type CoverSettings = { kind: 'frame'; time: Ticks } | { kind: 'image'; assetId: ID };
@@ -375,7 +417,7 @@ export type CoverSettings = { kind: 'frame'; time: Ticks } | { kind: 'image'; as
 /* ═════════════════════════════ Canvas ═════════════════════════════ */
 
 export type AspectPreset =
-  | 'original' | '16:9' | '9:16' | '1:1' | '4:3' | '3:4' | '4:5' | '21:9' | '2:1' | '1.85:1' | 'custom';
+  | 'original' | '16:9' | '9:16' | '1:1' | '4:3' | '3:4' | '4:5' | '21:9' | '2.35:1' | '2:1' | '1.85:1' | 'custom';
 
 export interface CanvasSettings {
   aspect: AspectPreset;
@@ -387,7 +429,7 @@ export interface CanvasSettings {
   /** true until the first video/image lands on an empty main track; then the canvas adopts
    *  that asset's aspect + fps and this flips to false ("Adapted"). */
   adapted: boolean;
-  background: CanvasBackground;
+  background: CanvasBackground;    // project default; main-track clips may override it (VideoClip/ImageClip.background)
   sampleRate: 48000;
   channels: 2;
 }
@@ -444,7 +486,8 @@ export type TransformProp =
   | 'transform.stretchX' | 'transform.stretchY' | 'transform.rotation';
 export type AdjustKey =
   | 'exposure' | 'brightness' | 'contrast' | 'saturation' | 'vibrance' | 'temperature' | 'tint'
-  | 'hue' | 'highlights' | 'shadows' | 'fade' | 'vignette' | 'grain' | 'sharpen';
+  | 'hue' | 'highlights' | 'shadows' | 'whites' | 'blacks' | 'fade' | 'vignette' | 'grain' | 'sharpen'
+  | 'clarity';                     // P1
 export type MaskProp = 'mask.cx' | 'mask.cy' | 'mask.w' | 'mask.h' | 'mask.rotation' | 'mask.feather' | 'mask.roundness';
 export type ChromaProp = 'chroma.similarity' | 'chroma.smoothness' | 'chroma.spill';
 
@@ -514,8 +557,21 @@ export interface ChromaKey {
 export interface ColorAdjust {
   exposure: number;   brightness: number; contrast: number;  saturation: number; vibrance: number; // −1..1
   temperature: number; tint: number;      hue: number;       highlights: number; shadows: number;  // −1..1
+  whites: number;     blacks: number;                                                              // −1..1
   fade: number;       vignette: number;   grain: number;     sharpen: number;                      // fade/grain/sharpen 0..1, vignette −1..1
-  lut: { assetId: ID; intensity: number } | null;      // P1 (.cube)
+  clarity: number;                                     // −1..1, P1 (local-contrast pre-pass)
+  lut: { assetId: ID; intensity: number } | null;      // P1 (.cube asset of kind 'lut')
+  hsl: HslAdjust | null;                               // P1; not keyframeable in v1
+  curves: Curves | null;                               // P1; not keyframeable in v1
+  wheels: ColorWheels | null;                          // P1; not keyframeable in v1
+}
+export type HslBand = 'red' | 'orange' | 'yellow' | 'green' | 'cyan' | 'blue' | 'purple' | 'magenta';
+export type HslAdjust = Record<HslBand, { h: number; s: number; l: number }>;     // each −1..1
+export interface CurvePoint { x: number; y: number }                               // 0..1
+export interface Curves { luma: CurvePoint[]; r: CurvePoint[]; g: CurvePoint[]; b: CurvePoint[] } // sorted by x
+export interface ColorWheels {                                                     // RGB triples
+  lift: [number, number, number]; gamma: [number, number, number];                 // neutral 0 / 1
+  gain: [number, number, number]; offset: [number, number, number];                // neutral 1 / 0
 }
 
 export interface FilterRef { presetId: string; intensity: number }       // intensity 0..1, default 0.8
@@ -542,9 +598,10 @@ export interface AudioProps {
   muted: boolean;
   fx: AudioFx;
 }
-export interface AudioFx {          // all P1; defaults off
-  normalize: boolean;
+export interface AudioFx {          // all P1; defaults off. Rendered by ffmpeg into derived WAV files (D20)
+  normalize: { targetLufs: number; gainDb: number /* measured when applied */ } | null;
   denoise: 'off' | 'light' | 'voice' | 'strong';
+  enhanceVoice: boolean;
   voice: { presetId: string; params: Record<string, number> } | null;
 }
 
@@ -587,11 +644,14 @@ export interface VideoClip extends ClipBase, MediaVisual, AudioProps {
   speed: Speed;
   reversed: boolean;               // P1: plays source backwards from sourceIn
   audioDetached: boolean;          // P1: true after "extract audio" (own audio not mixed)
+  audioStream: number;             // index into asset.audioStreams (0 = default); picker UI is P1
+  background: CanvasBackground | null;   // main-track clips only; null = project default (§6.3)
 }
 
 export interface ImageClip extends ClipBase, MediaVisual {
   type: 'image';
   assetId: ID;
+  background: CanvasBackground | null;   // main-track clips only; null = project default (§6.3)
 }
 
 export interface AudioClip extends ClipBase, AudioProps {
@@ -599,6 +659,7 @@ export interface AudioClip extends ClipBase, AudioProps {
   assetId: ID;
   sourceIn: Ticks;
   speed: Speed;
+  audioStream: number;             // index into asset.audioStreams (0 = default)
   beats: Ticks[];                  // P1: beat marker times in SOURCE time
 }
 
@@ -606,10 +667,18 @@ export interface TextClip extends ClipBase, VisualBase {
   type: 'text';
   text: string;                    // '\n' = line break
   style: TextStyle;
+  runs: TextRun[] | null;          // P1: per-range overrides (rich text, keyword highlight); null = uniform style
+  words: CaptionWord[] | null;     // P1: word timings for karaoke/highlight captions; null = none
   captionGroupId: ID | null;       // P1: auto-caption batch
 }
+/** A UTF-16 range [i0, i1) of `text` that never splits a grapheme cluster. */
+export interface TextRun { i0: number; i1: number; color?: HexColor; fontWeight?: number; italic?: boolean; underline?: boolean; scale?: number }
+export interface CaptionWord { i0: number; i1: number; t: Ticks /* clip-local start */; d: Ticks }
 
-export type StickerSource = { kind: 'emoji'; char: string } | { kind: 'image'; assetId: ID };
+export type StickerSource =
+  | { kind: 'emoji'; char: string }
+  | { kind: 'image'; assetId: ID }
+  | { kind: 'catalog'; id: string };   // P1: bundled original sticker pack (shared/catalog)
 export interface StickerClip extends ClipBase, VisualBase {
   type: 'sticker';
   source: StickerSource;
@@ -628,16 +697,19 @@ export type VisualClip = VideoClip | ImageClip | TextClip | StickerClip;
 export type MediaClip = VideoClip | ImageClip | AudioClip;
 
 export interface TextStyle {
-  fontFamily: string;              // CSS family name (bundled or system)
+  fontFamily: string;              // display family name as listed by media.listFonts ("Inter", "DejaVu Serif")
+  fontSource: 'bundled' | 'system' | 'asset';  // picks the namespaced FontFace or the fontconfig family (§10.6)
+  fontAssetId: ID | null;          // fontSource 'asset' (P1 font import)
   fontWeight: number;              // 100..900
   italic: boolean;
   underline: boolean;
+  strikethrough: boolean;
   textCase: 'none' | 'upper' | 'lower';
   fontSize: number;                // px on a 1080-px reference short side (scaled by canvasShort/1080)
   color: HexColor;                 // fill incl. alpha
   letterSpacing: number;           // em, −0.2..1
   lineHeight: number;              // multiplier 0.8..3
-  align: 'left' | 'center' | 'right';
+  align: 'left' | 'center' | 'right' | 'justify';   // justify: P1
   maxWidth: number;                // wrap width as fraction of canvas width; 0 = no wrapping
   stroke: { enabled: boolean; color: HexColor; width: number };                 // width px @1080
   background: { enabled: boolean; color: HexColor; opacity: number; radius: number; padX: number; padY: number }; // radius 0..1 of box short side; pads px @1080
@@ -664,7 +736,7 @@ export interface Marker { id: ID; time: Ticks; color: MarkerColor; label: string
 
 /* ═════════════════════════════ Media ═════════════════════════════ */
 
-export type AssetKind = 'video' | 'audio' | 'image';
+export type AssetKind = 'video' | 'audio' | 'image' | 'lut' | 'font';   // lut/font: P1 imports (video/audio null, duration 0)
 
 export interface MediaAsset {
   id: ID;
@@ -677,12 +749,19 @@ export interface MediaAsset {
   /** sha1 hex of (size + first 1 MiB + last 1 MiB). Cache key and relink identity. */
   fingerprint: string;
   importedAt: string;
-  duration: Ticks;                 // 0 for images
-  /** First presentation timestamp of the file (ffprobe start_time), subtracted everywhere so source time 0 = first frame. */
+  /** Source-time length of the primary stream (video for video assets, audio for audio-only ones),
+   *  measured from startOffset. 0 for images. */
+  duration: Ticks;
+  /** Absolute PTS of the primary stream's first frame/sample (ffprobe *stream* start_time, after edit lists).
+   *  Source time 0 is this instant; every source time in the model is relative to it. */
   startOffset: Ticks;
+  /** ffprobe *format* start_time. ffmpeg's input -ss is relative to it, so a seek to source time s is
+   *  `-ss (startOffset − formatStart + s)` (§9.4). The two differ whenever the video starts after the audio. */
+  formatStart: Ticks;
   container: string;               // ffprobe format_name
   video: VideoInfo | null;         // images have video info (1 frame)
-  audio: AudioInfo | null;
+  audio: AudioInfo | null;         // = audioStreams[0] ?? null, the default stream
+  audioStreams: AudioInfo[];       // every audio stream, in container order
 }
 
 export interface ColorInfo {

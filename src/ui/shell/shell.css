@@ -1,0 +1,176 @@
+/* Title bar (SPEC §13.2 TopBar, UI-REFERENCE §3). */
+.lc-topbar {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--lc-topbar-h);
+  padding-left: 12px;
+  background: var(--lc-bg-app);
+  -webkit-app-region: drag;
+}
+.lc-topbar button,
+.lc-topbar input,
+.lc-topbar [role='menu'] {
+  -webkit-app-region: no-drag;
+}
+.lc-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.lc-brand__name {
+  font-size: var(--lc-fs-13);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.lc-topbar__menu-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--lc-r-md);
+  background: transparent;
+  color: var(--lc-text-2);
+  font-size: var(--lc-fs-12);
+}
+.lc-topbar__menu-btn:hover,
+.lc-topbar__menu-btn[aria-expanded='true'] {
+  background: var(--lc-bg-hover);
+  color: var(--lc-text-1);
+}
+.lc-topbar__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--lc-text-3);
+  font-size: var(--lc-fs-11);
+  white-space: nowrap;
+}
+.lc-topbar__status > svg {
+  color: var(--lc-accent);
+}
+.lc-topbar__status--error {
+  color: var(--lc-danger);
+}
+.lc-topbar__center {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  max-width: 340px;
+  transform: translateX(-50%);
+}
+.lc-topbar__name {
+  max-width: 320px;
+  height: 26px;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: var(--lc-r-md);
+  background: transparent;
+  color: var(--lc-text-1);
+  font-size: var(--lc-fs-13);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+.lc-topbar__name:hover {
+  border-color: var(--lc-border-strong);
+}
+.lc-topbar__name-input {
+  width: 260px;
+  max-width: 320px;
+  height: 26px;
+  text-align: center;
+  font-size: var(--lc-fs-13);
+}
+.lc-topbar__spacer {
+  flex: 1;
+}
+.lc-topbar__right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.lc-topbar__export {
+  min-width: 92px;
+  margin: 0 6px 0 4px;
+}
+
+/* window controls */
+.lc-winctl {
+  display: flex;
+  align-self: stretch;
+  -webkit-app-region: no-drag;
+}
+.lc-winctl__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--lc-text-2);
+  transition: background var(--lc-dur), color var(--lc-dur);
+}
+.lc-winctl__btn:hover {
+  background: var(--lc-bg-hover);
+  color: var(--lc-text-1);
+}
+.lc-winctl__btn--close:hover {
+  background: var(--lc-danger);
+  color: #fff;
+}
+
+/* shortcut cheat sheet */
+.lc-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 28px;
+}
+.lc-shortcuts__group {
+  break-inside: avoid;
+  margin-bottom: 12px;
+}
+.lc-shortcuts__title {
+  margin: 4px 0 6px;
+  color: var(--lc-text-3);
+  font-size: var(--lc-fs-11);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.lc-shortcuts__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 26px;
+  border-bottom: 1px solid var(--lc-border);
+}
+.lc-shortcuts__row:last-child {
+  border-bottom: 0;
+}
+.lc-shortcuts__label {
+  color: var(--lc-text-1);
+}
+.lc-shortcuts__keys {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.lc-shortcuts__tier {
+  margin-left: 6px;
+  color: var(--lc-text-3);
+  font-size: var(--lc-fs-10);
+}

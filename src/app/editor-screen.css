@@ -59,3 +59,39 @@
   left: 8px;
   right: 8px;
 }
+.lc-splitter--active::after {
+  background: var(--lc-accent);
+}
+
+.lc-editor {
+  position: relative;
+}
+.lc-dropzone {
+  position: absolute;
+  inset: var(--lc-topbar-h) 0 0 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(12, 13, 16, 0.72);
+  border: 2px dashed var(--lc-accent);
+  border-radius: var(--lc-r-lg);
+  margin: 6px;
+  pointer-events: none;
+  animation: lc-fade-in var(--lc-dur) var(--lc-ease);
+}
+.lc-dropzone__card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--lc-accent);
+}
+.lc-dropzone__title {
+  color: var(--lc-text-1);
+  font-size: var(--lc-fs-16);
+  font-weight: 600;
+}
+.lc-dropzone__sub {
+  color: var(--lc-text-2);
+}

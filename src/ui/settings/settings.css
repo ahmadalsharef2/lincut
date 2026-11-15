@@ -1,0 +1,26 @@
+/* Settings dialog (SPEC §13.4). */
+.lc-set { width: 760px; height: 560px; }
+.lc-set__body { flex: 1; min-height: 0; display: flex; }
+.lc-set__tabs { flex: none; display: flex; flex-direction: column; gap: 2px; width: 160px; padding: 12px 8px; border-right: 1px solid var(--lc-border); }
+.lc-set__tab {
+  height: 30px; padding: 0 10px; border: 0; border-radius: var(--lc-r-md); background: transparent; color: var(--lc-text-2); text-align: left;
+}
+.lc-set__tab:hover { background: var(--lc-bg-hover); color: var(--lc-text-1); }
+.lc-set__tab--active, .lc-set__tab--active:hover { background: var(--lc-bg-active); color: var(--lc-text-1); }
+.lc-set__content { flex: 1; min-width: 0; overflow: auto; padding: 16px 20px; }
+.lc-set__row { display: flex; align-items: center; gap: 12px; min-height: 40px; border-bottom: 1px solid var(--lc-border); }
+.lc-set__label { flex: none; width: 180px; color: var(--lc-text-1); }
+.lc-set__hint { margin-top: 2px; color: var(--lc-text-3); font-size: var(--lc-fs-11); }
+.lc-set__ctl { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.lc-set__path { flex: 1; min-width: 0; overflow: hidden; color: var(--lc-text-2); font-family: var(--lc-font-mono); font-size: var(--lc-fs-11); text-overflow: ellipsis; white-space: nowrap; }
+.lc-set__val { width: 44px; color: var(--lc-text-2); text-align: right; }
+.lc-set__diag-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.lc-set__table { width: 100%; border-collapse: collapse; font-size: var(--lc-fs-12); }
+.lc-set__table th { width: 190px; padding: 6px 8px 6px 0; color: var(--lc-text-2); font-weight: 500; text-align: left; vertical-align: top; }
+.lc-set__table td { padding: 6px 0; color: var(--lc-text-1); word-break: break-all; }
+.lc-set__table tr { border-bottom: 1px solid var(--lc-border); }
+.lc-set__table svg { vertical-align: -2px; }
+.lc-set__ok { color: var(--lc-success); }
+.lc-set__bad { color: var(--lc-danger); }
+.lc-set__dim { color: var(--lc-text-3); font-size: var(--lc-fs-11); }
+.lc-set__chip { display: inline-flex; align-items: center; gap: 3px; margin-right: 10px; }

@@ -19,9 +19,32 @@ export const frameIndex = (t: Ticks, fps: Rational): number => Math.floor(t / ti
 export const frameFloor = (t: Ticks, fps: Rational): Ticks => frameIndex(t, fps) * ticksPerFrame(fps);
 export const frameRound = (t: Ticks, fps: Rational): Ticks => Math.round(t / ticksPerFrame(fps)) * ticksPerFrame(fps);
 /** Snap an arbitrary measured fps (e.g. 29.97003) to the nearest preset; VFR → 30. */
-export declare function snapFps(measured: number, isVFR: boolean): Rational;
+export function snapFps(measured: number, isVFR: boolean): Rational {
+  if (isVFR || !Number.isFinite(measured) || measured <= 0) return { num: 30, den: 1 };
+  let best = FPS_PRESETS[0];
+  let bestDiff = Infinity;
+  for (const p of FPS_PRESETS) {
+    const diff = Math.abs(p.num / p.den - measured);
+    if (diff < bestDiff) { best = p; bestDiff = diff; }
+  }
+  return { num: best.num, den: best.den };
+}
+const pad2 = (n: number): string => (n < 10 ? '0' + n : String(n));
+
 /** "HH:MM:SS:FF" (FF = frame within second, 0-based). */
-export declare function formatTimecode(t: Ticks, fps: Rational): string;
+export function formatTimecode(t: Ticks, fps: Rational): string {
+  const tt = Math.max(0, Number.isFinite(t) ? t : 0);
+  const totalSec = Math.floor(tt / TPS + 1e-9);
+  const maxFf = Math.max(0, Math.round(fps.num / fps.den) - 1);
+  const ff = Math.min(maxFf, Math.max(0, Math.floor((tt - totalSec * TPS) / ticksPerFrame(fps) + 1e-9)));
+  const hh = Math.floor(totalSec / 3600);
+  const mm = Math.floor((totalSec % 3600) / 60);
+  const ss = totalSec % 60;
+  return `${pad2(hh)}:${pad2(mm)}:${pad2(ss)}:${pad2(ff)}`;
+}
 /** "MM:SS" for badges/ruler at coarse zoom. */
-export declare function formatShort(t: Ticks): string;
+export function formatShort(t: Ticks): string {
+  const totalSec = Math.floor(Math.max(0, Number.isFinite(t) ? t : 0) / TPS + 1e-9);
+  return `${pad2(Math.floor(totalSec / 60))}:${pad2(totalSec % 60)}`;
+}
 export const dbToGain = (db: number): number => (db <= -60 ? 0 : Math.pow(10, db / 20));
