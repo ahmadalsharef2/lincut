@@ -14,8 +14,9 @@
     "build": "npm run build:renderer && npm run build:electron",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "start": "npm run build && env -u ELECTRON_RUN_AS_NODE electron .",
-    "test": "node --test --experimental-strip-types tests/",
-    "dist": "npm run build && electron-builder --linux AppImage deb"
+    "test": "vitest run",
+    "dist": "npm run build && electron-builder --linux AppImage deb",
+    "test:e2e": "node tests/e2e/smoke.mjs"
   },
   "dependencies": {
     "immer": "^11.2.10",
@@ -35,6 +36,7 @@
     "esbuild": "^0.28.2",
     "playwright": "^1.65.1",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8"
+    "vite": "^8.3.8",
+    "vitest": "^5.1.0"
   }
 }

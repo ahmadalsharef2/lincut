@@ -1,0 +1,92 @@
+/* LinCut design tokens (SPEC §13.1 names; values overridden by docs/UI-REFERENCE.md §11 where it defines them). */
+:root {
+  /* surfaces */
+  --lc-bg-app: #0c0d10;
+  --lc-bg-panel: #18191d;
+  --lc-bg-panel-2: #1c1d22;
+  --lc-bg-elevated: #222329;
+  --lc-bg-input: #121317;
+  --lc-bg-hover: #2b2d34;
+  --lc-bg-active: #33353d;
+  --lc-player-surround: #000000;
+  --lc-overlay: rgba(0, 0, 0, 0.6);
+  /* lines */
+  --lc-border: #2f3139;
+  --lc-border-strong: #3d404a;
+  /* text */
+  --lc-text-1: #e8e9ee;
+  --lc-text-2: #9a9caa;
+  --lc-text-3: #6d6f7c;
+  --lc-text-disabled: #4b4d55;
+  /* accent: LinCut violet */
+  --lc-accent: #7c6cff;
+  --lc-accent-hover: #9284ff;
+  --lc-accent-pressed: #6656f0;
+  --lc-accent-soft: rgba(124, 108, 255, 0.16);
+  --lc-on-accent: #ffffff;
+  --lc-focus: rgba(124, 108, 255, 0.6);
+  --lc-accent-2: #22d3b8;
+  /* status */
+  --lc-danger: #ff5d6c;
+  --lc-warning: #f5b544;
+  --lc-info: #5aa9ff;
+  --lc-success: #22d3b8;
+  /* timeline */
+  --lc-playhead: #ffffff;
+  --lc-snap: #22d3b8;
+  --lc-selection: #ffffff;
+  --lc-skim: rgba(34, 211, 184, 0.7);
+  --lc-marquee-fill: rgba(124, 108, 255, 0.14);
+  --lc-marquee-stroke: #7c6cff;
+  --lc-clip-video: #123c42;
+  --lc-clip-video-head: #1f6f78;
+  --lc-clip-label-bg: linear-gradient(rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0));
+  --lc-clip-audio: #1d3f73;
+  --lc-wave: #6fa8ff;
+  --lc-clip-text: #b5533c;
+  --lc-clip-sticker: #b58a2a;
+  --lc-clip-effect: #7a4fc9;
+  --lc-clip-filter: #4a55c9;
+  --lc-clip-adjust: #7e6aa0;
+  --lc-transition-chip-bg: rgba(10, 10, 12, 0.8);
+  --lc-transition-chip-fg: #e8e8ea;
+  --lc-keyframe: #ffffff;
+  --lc-keyframe-selected: #7c6cff;
+  --lc-beat: #ffd84d;
+  --lc-locked-stripes: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.06) 0 6px, transparent 6px 12px);
+  --lc-marker-red: #ff5a5f;
+  --lc-marker-orange: #ff9f43;
+  --lc-marker-yellow: #ffe14d;
+  --lc-marker-green: #3ddc97;
+  --lc-marker-blue: #4db5ff;
+  --lc-marker-purple: #a77dff;
+  --lc-marker-pink: #ff7ac6;
+  /* shape */
+  --lc-r-xs: 3px;
+  --lc-r-sm: 4px;
+  --lc-r-md: 6px;
+  --lc-r-lg: 8px;
+  --lc-r-xl: 10px;
+  --lc-gutter: 6px;
+  /* sizes */
+  --lc-topbar-h: 36px;
+  --lc-toolbar-h: 32px;
+  --lc-row-h: 28px;
+  --lc-track-header-w: 120px;
+  /* type */
+  --lc-font: 'Inter', system-ui, sans-serif;
+  --lc-font-mono: 'JetBrains Mono', 'DejaVu Sans Mono', monospace;
+  --lc-fs-10: 10px;
+  --lc-fs-11: 11px;
+  --lc-fs-12: 12px;
+  --lc-fs-13: 13px;
+  --lc-fs-14: 14px;
+  --lc-fs-16: 16px;
+  --lc-fs-20: 20px;
+  /* motion */
+  --lc-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --lc-dur: 120ms;
+  --lc-shadow-pop: 0 8px 28px rgba(0, 0, 0, 0.55);
+
+  color-scheme: dark;
+}

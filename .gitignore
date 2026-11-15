@@ -5,3 +5,4 @@ release
 *.log
 node_modules/.bin/electron-osx-sign
 .playwright-mcp
+tests/e2e/out

@@ -13,8 +13,8 @@ const common = {
   alias: { '@shared': './shared' },
 }
 const configs = [
-  { ...common, entryPoints: { main: 'electron/main.ts' }, format: 'esm', outExtension: { '.js': '.js' } },
-  { ...common, entryPoints: { preload: 'electron/preload.ts' }, format: 'cjs', outExtension: { '.js': '.cjs' } },
+  { ...common, entryPoints: { main: 'electron/main/index.ts' }, format: 'esm', outExtension: { '.js': '.js' } },
+  { ...common, entryPoints: { preload: 'electron/preload/index.ts' }, format: 'cjs', outExtension: { '.js': '.cjs' } },
 ]
 if (watch) {
   for (const c of configs) await (await context(c)).watch()
