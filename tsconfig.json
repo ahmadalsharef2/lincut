@@ -16,5 +16,6 @@
     "types": ["node", "vite/client"],
     "paths": { "@/*": ["./src/*"], "@shared/*": ["./shared/*"] }
   },
-  "include": ["src", "electron", "shared", "tests", "vite.config.ts"]
+  "include": ["src", "electron", "shared", "tests", "vite.config.ts"],
+  "exclude": ["tests/fixtures", "tests/e2e/out", "node_modules", "dist", "dist-electron"]
 }

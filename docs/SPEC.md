@@ -180,6 +180,7 @@ Cloud sync or spaces, generative AI video/images/stickers, AI writer and natural
 | `LINCUT_DATA_DIR` | data directory |
 | `LINCUT_CACHE_DIR` | cache directory |
 | `LINCUT_CONFIG_DIR` | config directory |
+| `LINCUT_STATE_DIR` | state directory (logs) |
 | `LINCUT_TEST=1` | exposes `window.__lincutTest` and bypasses native dialogs through `__lincutTest.setNextDialogResult` |
 
   Every launcher must strip `ELECTRON_RUN_AS_NODE`.
@@ -225,8 +226,8 @@ video-editor/
 │  │                         keyframes.ts canvas.ts assets.ts normalize.ts index.ts        [W1]
 │  ├─ ffmpeg-args/
 │  │  ├─ media.ts            probe/transcode/thumbs/peaks/audio/stretch/frame builders,
-│  │  │                      plus the shared conformFilters / atempoChain / panFilter /
-│  │  │                      input() helpers that export.ts imports                        [W2]
+│  │  │                      plus the shared videoDecodeArgs / conformFilters / atempoChain /
+│  │  │                      panFilter / input() helpers that export.ts imports            [W2]
 │  │  └─ export.ts           export decoder + encoder arg builders, encoder chain          [W6]
 │  ├─ render/
 │  │  ├─ plan/               types.ts (FROZEN) build-frame.ts build-audio.ts layout.ts
@@ -296,7 +297,7 @@ There are nine workstreams. With eight implementers, one person takes **W3 + W4*
 | WS | Name | Owns | Delivers | Depends on |
 |---|---|---|---|---|
 | **W1** | Model & State | `shared/time.ts`, `shared/model/**`, `shared/commands/**`, `src/store/**`, `tests/unit/{model,commands}/**` | Canonical types (copied verbatim from §5 on day 0), defaults, invariants, migrations, the property registry (`props.ts`: range, default, unit and keyframeability per `AnimProp`), time mapping and frame index (`timemap.ts`, §6.1), keyframe evaluation and easing (`keyframes.ts`, `easing.ts`), colour resolution (`color.ts`), every command in §6, history/undo with coalescing, editor/playhead/media stores, autosave glue, memoized selectors and indexes (snap candidates, clips at time, project duration, per-track and per-asset indexes) | — (reads `shared/catalog` param schemas for Invariant 9) |
-| **W2** | Main process & Media service | `electron/main/**` (except `export/`), `electron/preload/**`, `shared/ipc.ts`, `shared/ffmpeg-args/media.ts`, `scripts/**`, `package.json`, `tsconfig.json`, `vite.config.ts`, `vitest.config.ts`, `electron-builder.json`, `tests/fixtures/gen.mjs`, `tests/unit/{main,media-args}/**` | Windows (menu, single instance), protocols, IPC router (§11 verbatim), settings, logging, project repository, capabilities, CPU worker (D16), MediaService (probe, container scan, fingerprint, job queue, transcode, derived audio, thumbs, peaks, frame extract, fonts), the ffmpeg helpers W6 imports (`conformFilters`, `atempoChain`, `panFilter`, `input()`), packaging | W1 types and `color.ts` |
+| **W2** | Main process & Media service | `electron/main/**` (except `export/`), `electron/preload/**`, `shared/ipc.ts`, `shared/ffmpeg-args/media.ts`, `scripts/**`, `package.json`, `tsconfig.json`, `vite.config.ts`, `vitest.config.ts`, `electron-builder.json`, `tests/fixtures/gen.mjs`, `tests/unit/{main,media-args}/**` | Windows (menu, single instance), protocols, IPC router (§11 verbatim), settings, logging, project repository, capabilities, CPU worker (D16), MediaService (probe, container scan, fingerprint, job queue, transcode, derived audio, thumbs, peaks, frame extract, fonts), the ffmpeg helpers W6 imports (`videoDecodeArgs`, `conformFilters`, `atempoChain`, `panFilter`, `input()`), packaging | W1 types and `color.ts` |
 | **W3** | Render plan, Text & Catalog | `shared/render/plan/**`, `shared/render/text/**`, `shared/catalog/**`, `assets/fonts/**`, `tests/unit/{plan,text,catalog}/**`, `tests/golden/text/**` | `buildFramePlan`, `buildAudioPlan`, layout matrices, anim presets (text/sticker; video P1), gain functions, channel matrices (D19), ColorAdjust → Uber mapping; text layout at the reference scale, grapheme/word segmentation and rasterizer; the one font loader both windows call; emoji; catalog metadata (filters with uber params, effects/transitions param schemas and default durations, anims, emoji list, bundled fonts) | W1 types, `timemap.ts`, `keyframes.ts`, `easing.ts` |
 | **W4** | GL Compositor & Shaders | `shared/render/gl/**`, `tests/golden/gl/**`, `tests/e2e/gl.e2e.mjs` | `Compositor` (§7.3), FBO pool, YUV/RGBA source upload helpers, uber colour shader, 25 effects, 36 transitions, 14 blend modes, masks, chroma, background, YUV420 packing for readback, PBO ring, static sources (text/emoji/image textures), the image decoder both windows use (`image-decode.ts`) | W3 plan types, catalog ids, text rasterizer |
 | **W5** | Preview engine & Player | `src/engine/**`, `src/ui/player/**`, `src/actions/transport.ts`, `tests/e2e/preview.e2e.mjs` | `PreviewEngine` (§8), decode worker, frame store, `AudioEngine` + clock, playback/shuttle/seek, quality, transport actions, hover tiles for the asset panel (`renderTile`), player panel, transform/mask gizmos, crop dialog, inline text editing, eyedropper, full screen | W1, W3, W4 |
@@ -772,20 +773,28 @@ export interface ColorInfo {
 }
 
 export interface VideoInfo {
-  width: number; height: number;   // DISPLAY size (rotation applied, SAR applied to width)
+  width: number; height: number;   // DISPLAY size (rotation applied, SAR applied to width; images: EXIF orientation applied)
   codedWidth: number; codedHeight: number;
-  rotation: 0 | 90 | 180 | 270;    // clockwise display rotation
+  rotation: 0 | 90 | 180 | 270;    // clockwise display rotation of video streams; 0 for images (decoders apply EXIF)
   sar: Rational;
   codec: string;                   // ffprobe codec_name
   profile: string | null;
   pixFmt: string;
   bitDepth: number;
-  hasAlpha: boolean;
+  hasAlpha: boolean;               // P0: alpha is dropped identically in both pipelines; P1: matte stream
   fps: Rational;                   // avg_frame_rate (images: 0/1)
+  /** The frame grid of every pipeline (D18): avg_frame_rate for CFR; snapFps(avg) for VFR, which the preview
+   *  copy and the export decoders both conform to. Images: 0/1. */
+  conformFps: Rational;
   isVFR: boolean;
   interlaced: boolean;
-  color: ColorInfo;
-  hdr: boolean;
+  color: ColorInfo;                // as tagged (may be 'unknown')
+  /** Matrix/range of the frames that export decoders produce (after conformFilters), resolved once at import by
+   *  shared/model/color.ts: unknown matrix → bt709 if codedHeight ≥ 720 or codedWidth ≥ 1280, else bt601;
+   *  unknown range → pc for yuvj* pixel formats, else tv; HDR (tone-mapped) → bt709/tv. The shaders use only this
+   *  for originals (D4). */
+  effectiveColor: { matrix: 'bt709' | 'bt601' | 'bt2020'; range: 'tv' | 'pc' };
+  hdr: boolean;                    // transfer pq or hlg → tone-mapped to SDR in both pipelines (D17)
   frameCount: number;              // 0 if unknown
 }
 
@@ -793,7 +802,12 @@ export interface AudioInfo {
   codec: string;
   sampleRate: number;
   channels: number;
-  streamIndex: number;             // ffprobe stream index used
+  channelLayout: string | null;    // ffprobe channel_layout ('mono', 'stereo', '5.1(side)', …)
+  ordinal: number;                 // n in `-map 0:a:n` and in mediabunny's audio track list
+  streamIndex: number;             // absolute ffprobe stream index: diagnostics only, never in `-map 0:a:…`
+  /** Absolute PTS of the stream's first sample (ffprobe start_time). Both pipelines play source time s from
+   *  stream time s + asset.startOffset − startTime (§8.3, §9.4). */
+  startTime: Ticks;
 }
 ```
 
@@ -801,16 +815,17 @@ export interface AudioInfo {
 
 | Thing | Default |
 |---|---|
-| New project | name `"MMDD"` (with `" (2)"` etc. on collision); canvas 1920×1080, 30/1 fps, aspect `'16:9'`, `adapted: true`, background `{kind:'color', color:'#000000'}`; one main track; `editor: {magnet:true, snapping:true, linkage:true, previewAxis:false, zoom: 0 /* fit */}`; `mediaPolicy: 'reference'` |
+| New project | name `"MMDD"` (with `" (2)"` etc. on collision); canvas 1920×1080, `settings.defaultFps` (30/1), aspect `'16:9'`, `adapted: true`, background `{kind:'color', color:'#000000'}`; one main track; `editor: {magnet:true, snapping:true, linkage:true, previewAxis:false, zoom: 0 /* fit */, range: null}`; `mediaPolicy: 'reference'` |
 | Transform | `{x:0, y:0, scale:1, stretchX:1, stretchY:1, rotation:0, flipH:false, flipV:false}` |
 | Crop | all 0 |
-| ColorAdjust | all 0, `lut: null` |
+| ColorAdjust | every number 0; `lut`, `hsl`, `curves`, `wheels` null |
 | Opacity / blend | 1 / `'normal'` |
 | Animations | all null |
-| Audio | `volumeDb 0`, fades 0, `muted false`, `fx {normalize:false, denoise:'off', voice:null}` |
+| Audio | `volumeDb 0`, fades 0, `muted false`, `fx {normalize:null, denoise:'off', enhanceVoice:false, voice:null}`; `audioStream 0` |
+| Clip background | `null` (the project default applies) |
 | Speed | `{rate:1, preservePitch:true, curve:null}` |
 | Durations | image 5 s; text 3 s; sticker/effect/filter/adjustment 3 s; transition 0.5 s; in/out animation 0.5 s; freeze 3 s (P1). All are settings |
-| Text style | Inter 700, 80 px, `#FFFFFF`; letterSpacing 0, lineHeight 1.2, center, maxWidth 0.8, textCase none; stroke `#000000` width 6 (disabled); background `#000000` opacity 0.6, radius 0.2, pad 24/12 (disabled); shadow `#000000` opacity 0.5, blur 8, distance 4, angle 90 (disabled); glow disabled; curve 0. Text "Text" |
+| Text style | Inter (`fontSource 'bundled'`, `fontAssetId null`) 700, 80 px, `#FFFFFF`; strikethrough false; `runs null`, `words null`; letterSpacing 0, lineHeight 1.2, center, maxWidth 0.8, textCase none; stroke `#000000` width 6 (disabled); background `#000000` opacity 0.6, radius 0.2, pad 24/12 (disabled); shadow `#000000` opacity 0.5, blur 8, distance 4, angle 90 (disabled); glow disabled; curve 0. Text "Text" |
 | Mask (on selection) | circle: `cx 0, cy 0, w 0.5, h 0.5` (ellipse fitted to the layer's short side), rotation 0, feather 0.05, roundness 0, invert false |
 | Chroma (on enable) | eyedropper colour or `#00FF00`; similarity 0.30, smoothness 0.16, spill 0.24 (= shader 0.15 / 0.08 / 0.12, R§12.7) |
 | Effect instance | params from the catalog defaults |
@@ -821,28 +836,39 @@ export interface AudioInfo {
 2. Every clip appears in exactly one `track.clipIds`, and `clip.trackId` matches. `TRACK_ACCEPTS[track.kind]` includes `clip.type`.
 3. `clipIds` are sorted by `start`; for consecutive clips `a.start + a.duration ≤ b.start`.
 4. `start` and `duration` are frame-aligned to `canvas.fps`; `duration ≥ ticksPerFrame`.
-5. **Media bounds.** For video and audio clips, `0 ≤ sourceIn` and `sourceIn + duration*rate ≤ asset.duration + 1 frame` (reversed: `sourceIn − duration*rate ≥ −1 frame`). Images, text, stickers, effects, filters and adjustments are unbounded.
+5. **Media bounds.** For video and audio clips, `0 ≤ sourceIn` and `sourceIn + duration*rate ≤ asset.duration + rate·tpf`, where tpf is one canvas frame: the rounding slack of a frame-aligned duration at speed `rate` (reversed: `sourceIn − duration*rate ≥ −rate·tpf`). A fixed "+1 frame" tolerance is violated by any rate above 2. Commands floor rather than round up when a duration would exceed the media (§6.1). Images, text, stickers, effects, filters and adjustments are unbounded.
 6. **Magnetic main track.** When `editor.magnet` is true, main-track clips are contiguous from 0: `clips[0].start === 0` and each `b.start === a.start + a.duration`.
 7. **Transitions.** Both clips exist on `trackId` and are adjacent (`from.end === to.start`). At most one transition per cut. The duration rule from §5.2 holds.
 8. Empty non-main tracks do not exist (they are removed by `normalize`).
 9. Keyframe tracks are sorted with unique `t`, and every `v` is within its property's range.
 10. `fadeIn + fadeOut ≤ duration`; in/out animation durations sum to ≤ duration.
+11. `background` is non-null only on clips of the main track; moving a clip off the main track clears it.
+12. `audioStream < asset.audioStreams.length` for video and audio clips whose asset has audio.
+13. Text `runs` and `words` lie within `[0, text.length]`, never split a grapheme cluster, do not overlap and are sorted; `words[].t` are sorted. Editing `text` drops runs and words that no longer fit.
+14. Every referenced asset id (clips, `fontAssetId`, `lut.assetId`, image stickers, image backgrounds, cover) exists in `assets` with a compatible kind.
 
 ---
 
 ## 6. Editing semantics and commands
 
-### 6.1 Time math (`shared/render/plan/speed.ts`, W3; used by W1, W5, W6)
+### 6.1 Time math (`shared/model/timemap.ts`, W1; used by W1's commands, W3, W5 and W6)
+W1 owns this because the commands (split, trim, speed) are its first users and W1 has no dependencies. Keyframe evaluation (`keyframes.ts`) and easing (`easing.ts`) live beside it for the same reason: split inserts interpolated boundary keys.
 - **Clip-local time:** `local = t − clip.start`.
 - **Source time, constant speed:** `src = clip.sourceIn + local × rate`. When reversed (P1): `src = clip.sourceIn − local × rate`.
-- **Clamping:** clamp `src` to `[0, asset.duration − 1 frame of asset fps]`. The clamp is a feature: transition handles past the media edge hold the edge frame.
+- **Clamping:** clamp `src` to `[0, asset.duration − 1 frame of conformFps]`. The clamp is a feature: transition handles past the media edge hold the edge frame.
 - **Clip end in source:** `sourceOut = sourceIn + duration × rate`.
-- **Frame choice:** a decoder picks the frame with the largest PTS ≤ `src` (floor). Preview and export use the same rule.
-- **Changing speed:** keep `sourceIn` and `sourceOut`, set `duration = frameRound((sourceOut − sourceIn)/newRate)`, and ripple if the clip is on the magnetic main track. Keyframe times are scaled by `oldRate/newRate`.
+- **Frame choice (D18):** `sourceFrameIndex(asset, src) = floor(src · R + 1e-6)` with `R = asset.video.conformFps`, computed in exact rational arithmetic on ticks. `buildFramePlan` puts the index in the `SourceRef`.
+  - Preview fetches the decoded sample with the largest timestamp ≤ `(index + 0.5) / R`, the slot mid-point. Asking for `src` itself would show the previous frame whenever a PTS lands a few µs late, which container timescale rounding does routinely.
+  - Export decoders deliver frames on the same index grid (§9.4), so frame `index` is the same picture in both.
+  - Images ignore it.
+- **Changing speed:** keep `sourceIn` and `sourceOut` and set `duration = frameRound((sourceOut − sourceIn)/newRate)`, using `frameFloor` instead when rounding up would break Invariant 5. Ripple if the clip is on the magnetic main track. Keyframe times are scaled by `oldRate/newRate`.
+- **High rates:** when one timeline frame advances the source by more than 2 s (`rate × tpf > 2 s`, i.e. above 60× at 30 fps), sequential decoding is wasteful. Preview readers switch to per-frame `getSample` seeks, and export decoders reopen with a new seek per output frame.
 
 ### 6.2 Layout rules (base size, `shared/render/plan/layout.ts`, W3)
 - **Base rect of a media layer (video, image, or image sticker):** fit the upright cropped source **inside** the canvas (contain), centred. The transform then applies, in this order: flip → stretch → scale → rotate (about the layer centre) → translate (`x·W`, `y·H`).
-- **Base rect of a text layer:** the rasterized text box at `fontSize × (canvasShort/1080)`. Text and emoji are rasterized at the final on-canvas scale (clamped to 4096 px per side), so they stay crisp.
+- **Base rect of a text layer:** the text box from W3's `layoutText`, computed at the **canvas reference scale** (`fontSize × canvasShort/1080`, in canvas pixels) whatever the output size. It is the glyph block plus the background-box padding.
+  - Stroke, shadow and glow overflow outside it. They are drawn from a padded raster whose overflow the texture reports (`SourceTexture.inset`, §7.3), so adding a shadow never moves the text or its gizmo.
+  - Text and emoji are rasterized at the final on-canvas scale (clamped to 4096 px per side) by scaling the context over that reference layout, so they stay crisp and **line breaks never depend on the output size** (T-TEXTSCALE). Laying out again at preview size can break lines differently, because glyph advances are not linear in pixel size.
 - **Base rect of an emoji sticker:** `0.25 × canvasShort` square.
 - `layerMatrix(canvas, base, transform, animDelta) → Mat3` maps the unit quad (−0.5..0.5) to canvas pixels (+y down). The compositor and the gizmo both use it, so hit-testing matches rendering.
 
@@ -852,7 +878,8 @@ export interface AudioInfo {
   - Inserting at time `t` places the clip at the nearest cut (the nearest clip boundary to `t`) and ripples.
   - Moving a main clip reorders it by insertion.
   - Deleting or trimming ripples.
-- **Magnet OFF:** the main track behaves like an overlay track (gaps allowed, rendered as background).
+- **Magnet OFF:** the main track behaves like an overlay track (gaps allowed, rendered with the project background).
+- **Toggling the magnet** is the undoable command `setMagnet`. Turning it on compacts the main track (with linkage) in the same step, so undo restores the gaps and the flag together and Invariant 6 always holds. A non-undoable toggle would leave "magnet on, gaps present" after undoing the compaction.
 - **Non-main tracks:** free placement with no overlaps.
   - If a drop or move would overlap on the target track, the clip goes to the nearest track of the same kind above with free space, or a new track is created directly above the target.
   - Text, sticker, effect, filter and adjustment drops with no target track go to the top-most track of that kind with free space, or to a new track above every visual track.
@@ -862,8 +889,10 @@ export interface AudioInfo {
   - Collisions are resolved by the overlap rule above.
 - **Adapted canvas:** when the first video or image lands on an empty main track while `canvas.adapted`:
   - Aspect = the asset's display aspect, with the short side normalized to 1080 (the long side rounded to even).
-  - `fps = snapFps(asset.fps, isVFR)`, and `adapted` flips to false.
-  - Images also adapt the aspect, but fps stays 30.
+  - `fps = snapFps(asset.fps, isVFR)`, which equals `asset.video.conformFps` for VFR sources, and `adapted` flips to false.
+  - Images also adapt the aspect, but fps stays `settings.defaultFps`.
+- **Changing canvas fps** (`setCanvas({fps})`) re-snaps every clip *edge* to the new grid: `start' = frameRound(start)`, `end' = frameRound(end)`, `duration' = max(1 frame, end' − start')`. Adjacent clips share an edge, so they map to the same new edge and nothing overlaps or opens a gap. Transitions are re-clamped; keyframes keep their exact times. Without this, Invariant 4 breaks for every clip.
+- **Clip backgrounds:** each main-track video or image clip may override the project background (`clip.background`). The background at `t` is that of the main-track clip at `t`, else the project default. "Apply to all" (`applyBackgroundToAll`) writes the project default and clears every override.
 - **Split at t** (t frame-aligned and strictly inside the clip):
   - The left half keeps `start`; the right half starts at t with `sourceIn` advanced.
   - Keyframes are partitioned, and an interpolated boundary key is inserted on each side when a track has keys on both sides.
@@ -885,7 +914,7 @@ export interface AudioInfo {
   - W: delete `[t, clip.end)`, which is a right trim to t.
   - Both ripple if the clip is on the magnetic main track.
 - **Duplicate (Ctrl+D):** on the main track (magnet ON) it inserts the copy right after the original. Elsewhere it places the copy right after on the same track if there is room, else on a new track above.
-- **Copy/paste:** copy stores deep clones in the editor clipboard. Paste inserts at the playhead on the source tracks, using the overlap rule.
+- **Copy/paste:** copy stores deep clones in the editor clipboard, with the assets they reference. Paste inserts at the playhead on the source tracks, using the overlap rule, and adds missing assets (`addAssets`) in the same undo step, so pasting into another project works.
 - **Transitions:**
   - Added on a cut between adjacent clips on one video track, centred on the cut.
   - While rendering, the outgoing clip continues `d/2` past its end and the incoming clip starts `d/2` early, using source handles (clamped = hold frame).
@@ -896,7 +925,13 @@ export interface AudioInfo {
   - While a property has ≥ 1 key, editing its value (slider or gizmo) writes or updates a key at the playhead (auto-key).
   - A property with no keys has its static value edited directly.
   - Keys are drawn relative to the clip.
-- **Undo:** each `apply` is one step. Gestures use `begin(label)`, then `update(fn)` many times, then `commit()` (or `cancel()` to roll back). Selection, zoom, scroll and playhead are not undoable. Editor toggles (magnet etc.) are persisted but not undoable.
+- **Undo:**
+  - Each `apply` is one step. Gestures use `begin(label)`, then `update(cmd, args)` many times, then `commit()` (or `cancel()` to roll back).
+  - **Coalescing:** `apply(cmd, args, {coalesceKey})` merges into the previous step when that step has the same key and is less than 1 s old. Keyboard nudges, Ctrl+. / Ctrl+, volume steps, colour-picker drags outside a gesture and **typing in a text field** (key `text:<clipId>`, closed on blur) use it. Typing "Hello world" is one step, not eleven. A `NumberField` commits once on Enter or blur.
+  - **Gestures:** `ctx.newId()` replays the same id sequence on every `update`, so ids created during a gesture (Ctrl+drag duplicates) stay stable and the selection can reference them. An `apply` that arrives while a gesture is open (a background result) is queued until `commit`/`cancel`, because re-applying from the begin snapshot would discard it. Ctrl+Z during a gesture cancels the gesture.
+  - Each step records the selection before and after; undo and redo restore it. Selection changes alone never create steps.
+  - Zoom, scroll and playhead are not undoable. Editor toggles other than the magnet are persisted but not undoable.
+  - History lives in memory only and is cleared when the project closes.
 
 ### 6.4 Store and command API (`src/store/*`, W1)
 ```ts
@@ -906,7 +941,7 @@ export interface ProjectState {
   dirty: boolean;
   canUndo: boolean; canRedo: boolean;
   /** Run one command as an undoable step. Commands are pure (draft, args) mutators from shared/commands. */
-  apply<A>(cmd: Command<A>, args: A, label?: string): CommandResult;
+  apply<A>(cmd: Command<A>, args: A, opts?: { label?: string; coalesceKey?: string }): CommandResult;
   begin(label: string): void;                       // gesture transaction
   update<A>(cmd: Command<A>, args: A): CommandResult; // re-applied from the begin snapshot each time (no history growth)
   commit(): void;
@@ -918,6 +953,9 @@ export interface ProjectState {
 export type Command<A> = (draft: Project, args: A, ctx: CommandCtx) => void | CommandResult;
 export interface CommandCtx { newId(): ID; now(): string; settings: EditDefaults }
 export interface CommandResult { ok: boolean; error?: string; createdIds?: ID[] }
+// The store runs a command inside its own immer recipe and captures the result in a closure. It never returns the
+// result to immer: a value returned from an unmodified draft would REPLACE the project state. `ok: false` discards
+// the draft (no state change, no history step).
 export const useProjectStore: import('zustand').UseBoundStore<import('zustand').StoreApi<ProjectState>>;
 
 // src/store/editor.ts  (non-persisted UI state)
@@ -931,6 +969,8 @@ export interface EditorState {
   previewQuality: 'full' | 'half' | 'quarter';
   fullscreenPreview: boolean;
   assetTab: AssetTab;
+  modal: { kind: 'crop'; clipId: ID } | { kind: 'export' } | { kind: 'settings'; tab?: string } | { kind: 'shortcuts' } | null; // §4.2
+  sourcePreview: { assetId: ID; in: Ticks | null; out: Ticks | null } | null;   // P1 source mode
 }
 
 // src/store/playhead.ts (vanilla; read in rAF loops, subscribe sparingly in React)
@@ -973,13 +1013,18 @@ export interface MediaState { derived: Record<ID, MediaDerived>; thumbs: Record<
 | `updateTransition` | `{transitionId, patch}` | |
 | `removeTransition` | `{transitionId}` | |
 | `applyTransitionToAll` | `{trackId, type, duration}` | |
-| `setCanvas` | `{patch: Partial<CanvasSettings>}` | aspect change recomputes W/H (short side 1080) and keeps the transforms |
-| `setTrackFlags` | `{trackId, locked?, hidden?, muted?, height?}` | |
+| `setCanvas` | `{patch: Partial<CanvasSettings>}` | aspect change recomputes W/H (short side 1080) and keeps the transforms; an fps change re-snaps clip edges (§6.3) |
+| `setClipBackground` | `{clipId, background: CanvasBackground \| null}` | main-track video/image clips only |
+| `applyBackgroundToAll` | `{background: CanvasBackground}` | sets the project default and clears every override |
+| `setMagnet` | `{on: boolean}` | undoable; turning on compacts the main track in the same step (§6.3) |
+| `updateTrack` | `{trackId, locked?, hidden?, muted?, height?, name?}` | lock, hide, mute, height and rename |
 | `renameProject` | `{name}` | |
 | `addMarker` / `updateMarker` / `removeMarker` | — | P1 UI |
-| P1 commands | `freezeFrame`, `reverseClip`, `extractAudio`, `replaceClip`, `groupClips`, `ungroupClips`, `setBeats`, `applySilenceCuts`, `addCaptions` | |
+| P1 commands | `freezeFrame`, `reverseClip`, `extractAudio`, `replaceClip`, `groupClips`, `ungroupClips`, `setBeats`, `applySilenceCuts`, `addCaptions`, `setTextRuns`, `setCaptionWords`, `setAudioStream`, `moveToMainTrack`, `splitScenes`, `applyDucking`, `setRange` | |
 
-**Selectors** (`shared/model/selectors.ts`): `projectDuration`, `clipEnd`, `clipsAt(t)`, `clipUnderPlayhead(trackId, t)`, `cutsOnTrack(trackId)`, `snapCandidates(excludeIds, playhead)` (all clip edges, the playhead, 0, markers, and beat times in timeline space), `nearestCut(mainTrack, t)`, `assetUsage(assetId)`, `trackForDrop(kind, at, dur, preferTrackId?)`.
+**Selectors** (`shared/model/selectors.ts`): `projectDuration`, `clipEnd`, `clipsAt(t)`, `clipUnderPlayhead(trackId, t)`, `cutsOnTrack(trackId)`, `snapCandidates(excludeIds, playhead)` (all clip edges, the playhead, 0, markers, and beat times in timeline space), `nearestCut(mainTrack, t)`, `assetUsage(assetId)`, `trackForDrop(kind, at, dur, preferTrackId?)`, `clipsInRange(t0, t1, kinds)`.
+- **Memoization:** selectors are memoized on the identity of what they read; immer's structural sharing keeps unchanged clips and tracks identical. Per-track sorted indexes, `assetUsage` and the transitions-by-clip index are cached in a `WeakMap` keyed by `project.clips` / `project.tracks`. `buildFramePlan`, the timeline and snapping use binary search over these indexes, never a scan of every clip per frame.
+- **React:** no component subscribes to the whole `project`. Each selects the slice it renders (`useProjectStore(selector, shallow)`); the asset grid's "Added" badges read `assetUsage` once per grid render.
 
 ---
 
@@ -1009,19 +1054,23 @@ export type BackgroundPlan =
 export type LayerPlan = VisualLayer | TransitionLayer | AdjustLayer;
 
 export type SourceRef =
-  | { kind: 'video'; assetId: ID; variant: 'preview' | 'original' | 'reversed'; sourceTime: Ticks /* startOffset-normalised */ }
+  | { kind: 'video'; assetId: ID; clipId: ID /* reader-affinity hint only */; variant: 'preview' | 'original' | 'reversed';
+      sourceTime: Ticks /* startOffset-normalised */; frame: number /* sourceFrameIndex on asset.video.conformFps (D18) */ }
   | { kind: 'image'; assetId: ID }
-  | { kind: 'text'; clipId: ID; key: string /* hash of text+style+anim state; same key ⇒ same bitmap */; text: TextRasterRequest }
-  | { kind: 'emoji'; char: string; px: number };
+  | { kind: 'text'; clipId: ID; key: string /* hash of text+style+runs+anim state; same key ⇒ same bitmap */; text: TextRasterRequest }
+  | { kind: 'emoji'; char: string; px: number }
+  | { kind: 'sticker'; id: string };       // P1: bundled catalog sticker
 
 export interface TextRasterRequest {
   text: string;
   style: import('../../model/types.ts').TextStyle;
-  pxScale: number;                         // canvasShort/1080 × output scale
-  units: TextUnitAnim | null;              // per-unit (char/word/line) animation state at t
+  runs: import('../../model/types.ts').TextRun[] | null;
+  refScale: number;                        // canvasShort/1080: the layout scale (line breaks are computed here)
+  pxScale: number;                         // refScale × output scale: the raster scale
+  units: TextUnitAnim | null;              // per-unit (grapheme/word/line) animation state at t
 }
 export interface TextUnitAnim {
-  unit: 'char' | 'word' | 'line';
+  unit: 'char' | 'word' | 'line';          // 'char' = grapheme cluster; joining scripts animate per word (§15.4)
   presetId: string;
   phase: 'in' | 'out' | 'loop';
   progress: number;                        // 0..1 (in/out), or seconds (loop)
@@ -1043,12 +1092,20 @@ export interface ChromaPlan { keyCbCr: [number, number]; similarity: number; smo
 export interface UberParams {
   exposure: number; brightness: number; contrast: number; saturation: number; vibrance: number;
   temp: number; tint: number; hueDeg: number; highlights: number; shadows: number;
+  whites: number; blacks: number;          // endpoint remap after highlights/shadows (§7.4)
   lift: [number, number, number]; gamma: [number, number, number]; gain: [number, number, number];
   mono: number; sepia: number;
   splitSh: [number, number, number]; splitHi: [number, number, number]; splitAmt: number; splitBal: number;
   fade: number; vignette: number; vigSoft: number; sharpen: number; grain: number;
 }
-export interface ColorPass { kind: 'uber'; params: UberParams; extraEffects?: EffectPass[] /* e.g. preset bloom */ }
+export interface ColorPass {
+  kind: 'uber'; params: UberParams;
+  extraEffects?: EffectPass[];             // e.g. preset bloom
+  clarity?: number;                        // P1: local-contrast pre-pass, −1..1
+  lut?: { assetId: ID; intensity: number };                     // P1: 3D LUT after the uber math
+  hsl?: number[];                          // P1: 24 values, 8 bands × (h, s, l)
+  curves?: { key: string; points: import('../../model/types.ts').Curves }; // P1: baked to a 256×4 texture, cached by key
+}
 
 export interface EffectPass {
   type: string;                            // catalog effect id
@@ -1061,9 +1118,11 @@ export interface VisualLayer {
   kind: 'visual';
   clipId: ID;
   source: SourceRef;
-  /** Upright source size in px (after rotation); text/emoji: filled in by the rasterizer at render time (0 here). */
+  /** Upright DISPLAY size of the source in px (asset.video width/height), whatever resolution the decoded texture has:
+   *  a 4K original previews from a 1080p copy with the same layout. Text/emoji: 0 here; the reference layout supplies it.
+   *  (Rotation is no longer a plan field: the plan cannot know whether the preview decodes the original or an upright
+   *  copy, so the FrameSource reports it on the SourceTexture.) */
   sourceSize: { w: number; h: number };
-  rotation: 0 | 90 | 180 | 270;            // display rotation the compositor must apply when sampling (preview decode of rotated originals)
   crop: Crop;
   fit: 'contain' | 'natural' | 'emoji' | 'cover';  // base-size rule (§6.2); 'cover' only for background
   transform: ResolvedTransform;            // keyframes + whole-layer anim deltas applied
@@ -1084,6 +1143,9 @@ export interface TransitionLayer {
   params: Record<string, number | boolean | [number, number, number]>;
   from: VisualLayer;                       // each rendered to its own canvas-sized FBO first
   to: VisualLayer;
+  /** Main-track transitions only: each side is drawn over its own clip background inside its FBO, so the
+   *  background moves with the transition (a blurred background slides with a push). Null on overlay tracks. */
+  backgrounds: { from: BackgroundPlan; to: BackgroundPlan } | null;
 }
 
 export interface AdjustLayer {
@@ -1098,6 +1160,7 @@ export interface AdjustLayer {
 export interface AudioPlanSegment {
   clipId: ID;
   assetId: ID;
+  audioStream: number;                     // index into asset.audioStreams
   timelineStart: Ticks;                    // inclusive
   timelineEnd: Ticks;                      // exclusive
   sourceStart: Ticks;                      // source time at timelineStart (startOffset-normalised)
@@ -1117,28 +1180,39 @@ export declare function layerMatrix(canvas: { width: number; height: number }, b
 export declare function baseRect(canvas: { width: number; height: number }, layer: VisualLayer, rasterSize?: { w: number; h: number }): { w: number; h: number };
 ```
 
-The `declare function` lines above document the contract signatures. Each lives in its module (`build-frame.ts`, `build-audio.ts`, `gain.ts`, `keyframes.ts`, `layout.ts`) and is re-exported from `shared/render/plan/index.ts`.
+The `declare function` lines above document the contract signatures. Each lives in its module (`build-frame.ts`, `build-audio.ts`, `gain.ts`, `layout.ts`) and is re-exported from `shared/render/plan/index.ts`. `evalProp` lives in W1's `shared/model/keyframes.ts` and is re-exported here, and so is `sourceFrameIndex` from `shared/model/timemap.ts`.
+
+**Fades:** `clipGainAt`'s fade envelope is linear in amplitude (`clamp01(local/fadeIn)` and `clamp01((duration − local)/fadeOut)`). The P1 crossfade under transitions uses equal-power curves.
 
 ### 7.2 `buildFramePlan` rules (W3)
-1. **Background.** Colour, image, or blur. For blur, the source is the enabled main-track clip at t, or null; `sigmaFrac` is `{1: .010, 2: .020, 3: .035, 4: .050}` of the canvas height.
-2. **Track walk.** Go through `visualTrackOrder` bottom to top, skipping hidden tracks. For each enabled clip with `start ≤ t < end`:
+1. **Background.** The `background` of the enabled main-track clip at t, else the project default (§6.3): colour, image or blur. For blur, the source is that clip's raw source, cropped, with no colour, effects or transform, cover-fit. In a gap (no main clip at t) a blur background renders black. `sigmaFrac` is `{1: .010, 2: .020, 3: .035, 4: .050}` of the canvas height.
+2. **Track walk.** Go through `visualTrackOrder` bottom to top, skipping hidden tracks, and find the clip at t on each track by binary search over the memoized per-track index (§6.4). For each enabled clip with `start ≤ t < end`:
    - **Video/image/text/sticker clip:** emit a `VisualLayer`, with keyframes evaluated at `local = t − start` and animation presets (§15.4) applied.
    - **Effect/filter/adjustment clip:** emit an `AdjustLayer`.
    - **Transition window:** if t lies within `[cut − d/2, cut + d/2)` of a transition on this track, emit a single `TransitionLayer` built from both clips (each evaluated at its own local time, which may be negative or past the duration) instead of the clips' normal layers. `progress = ease((t − (cut − d/2))/d)`.
-3. **Source variant.** In `'preview'` mode use `variant: 'preview'`; in `'export'` mode use `'original'` (`'reversed'` when reversed, P1).
+     - The transition result is composited with **Normal** blending at opacity 1. Each side's opacity applies inside its own FBO; a non-normal blend mode on either clip is ignored for the duration of the window (a documented limitation).
+     - On the main track, `backgrounds` carries each side's background.
+3. **Source variant and frame.** In `'preview'` mode use `variant: 'preview'`; in `'export'` mode use `'original'` (`'reversed'` when reversed, P1). `frame = sourceFrameIndex(asset, sourceTime)` (§6.1). The plan never depends on which file the preview actually decodes (original or copy); the `FrameSource` reports the rotation and colour of what it decoded.
 4. **Colour passes.**
    - The filter becomes the preset's `UberParams`, lerped from neutral by `intensity`.
    - The adjust pass comes from `ColorAdjust` through the §7.4 mapping.
    - Neutral passes are omitted.
-5. **Effects.** Numeric params are resolved through `effect.<id>.<param>` keyframes. Colours become RGB 0..1. `timeSec` is clip-local seconds.
-6. **Purity and speed.** No allocation-heavy work: `buildFramePlan` must run in under 0.3 ms for 20 layers. It is pure and deterministic, with no `Date.now` and no randomness.
+5. **Effects.** Numeric params are resolved through `effect.<id>.<param>` keyframes. Colours become RGB 0..1. `timeSec` is clip-local seconds and `frameIndex = floor(timeSec × canvas.fps)`, using the canvas fps even when exporting at another rate, so noise patterns match the preview.
+6. **Purity and speed.** No allocation-heavy work: `buildFramePlan` must run in under 0.3 ms for 20 layers. It is pure and deterministic, with no `Date.now` and no randomness. Text keys are memoized per clip object (`WeakMap`), not re-hashed every frame.
 
 ### 7.3 Compositor API (`shared/render/gl/compositor.ts`, W4)
 ```ts
+interface SourceTextureBase {
+  width: number; height: number;            // texture pixels (may be smaller than the plan's sourceSize)
+  rotation: 0 | 90 | 180 | 270;             // clockwise, applied when sampling: the asset rotation for WebCodecs-decoded
+                                            // originals; 0 for preview copies, ffmpeg-autorotated export frames and images
+  alpha?: WebGLTexture;                     // P1: R8 matte plane (alpha video, background removal), straight alpha
+}
 export type SourceTexture =
-  | { kind: 'rgba'; tex: WebGLTexture; width: number; height: number; premultiplied: boolean }
-  | { kind: 'yuv'; format: 'I420' | 'NV12'; y: WebGLTexture; u: WebGLTexture; v: WebGLTexture | null; // NV12: u = RG8 interleaved, v = null
-      width: number; height: number; matrix: 'bt709' | 'bt601' | 'bt2020'; range: 'tv' | 'pc' };
+  | (SourceTextureBase & { kind: 'rgba'; tex: WebGLTexture; premultiplied: boolean;
+      inset?: { l: number; t: number; r: number; b: number } })  // text/sticker overflow beyond the base rect, as fractions of it
+  | (SourceTextureBase & { kind: 'yuv'; format: 'I420' | 'NV12'; y: WebGLTexture; u: WebGLTexture; v: WebGLTexture | null; // NV12: u = RG8 interleaved, v = null
+      matrix: 'bt709' | 'bt601' | 'bt2020'; range: 'tv' | 'pc' });  // effectiveColor (original) or MediaDerived.preview.color (copy)
 
 /** Provided by the caller (W5 PreviewSources / W6 ExportSources). Text/emoji/image are delegated to StaticSources (W4). */
 export interface FrameSource {
@@ -1167,15 +1241,22 @@ export declare class Compositor {
 
 /** W4: cache of textures for text/emoji/image sources, shared by both FrameSource implementations. */
 export declare class StaticSources {
-  constructor(gl: WebGL2RenderingContext, loadImage: (assetId: string) => Promise<ImageBitmap>);
-  prepare(plan: import('../plan/types.ts').FramePlan): Promise<void>; // rasterize text, load images, LRU by key
+  constructor(gl: WebGL2RenderingContext, loadImageBytes: (assetId: string) => Promise<Blob>); // decoded by decodeImage
+  /** Rasterizes text and loads images. LRU by key, capped at 256 MB of textures. Text drawn while one of its fonts is
+   *  still loading is never cached: the key includes the font epoch (§10.6). */
+  prepare(plan: import('../plan/types.ts').FramePlan): Promise<void>;
   get(ref: import('../plan/types.ts').SourceRef): SourceTexture | null;
   dispose(): void;
 }
+
+/** W4: the only image decoder. Both windows pass raw bytes (preview: fetch(media://…), export: fs.promises.readFile).
+ *  = createImageBitmap(bytes, { imageOrientation: 'from-image', premultiplyAlpha: 'premultiply', colorSpaceConversion: 'default' }):
+ *  EXIF orientation applied and ICC profiles (e.g. Display P3 phone photos) converted to sRGB, identically in both. */
+export declare function decodeImage(bytes: Blob): Promise<ImageBitmap>;
 ```
 
 **Per-layer pipeline** (W4; R§12.1 conventions):
-1. The source (YUV→RGB with the explicit matrix and range; rotation applied in sampling) goes to a premultiplied RGBA layer FBO at the source's upright size, capped at 2× the output size. Crop is applied there.
+1. The source (YUV→RGB with the texture's matrix and range; the texture's rotation applied in sampling; the P1 matte multiplied in) goes to a premultiplied RGBA layer FBO at the source's upright size, capped at 2× the output size. Crop is applied there.
 2. Chroma key.
 3. Colour passes (uber).
 4. Effects in order (ping-pong).
@@ -1190,9 +1271,14 @@ export declare class StaticSources {
 
 **Final pass:** preview outputs RGB directly to the canvas (`{alpha:false}`); export packs YUV420.
 
-**Resolution independence:** effect sizes are fractions of height. The compositor scales the plan's canvas coordinates to the output size with a uniform `uOutScale`.
+**Resolution independence:**
+- Per-clip effects run in layer space; their sizes are fractions of the **layer** FBO height. Adjust-layer effects and transitions use the **output** height.
+- `px@1080` parameters scale by `uRes.y / 1080`. Kernels with texel offsets (Sobel in `neon-edge`, sharpen, the chroma-key edge denoise) scale their offsets by the same factor, so ½ and ¼ preview quality look like the export rather than having thinner or thicker edges.
+- The compositor maps plan canvas coordinates to the output with a per-axis `uOutScale = (outW/canvasW, outH/canvasH)`. The axes differ by at most 0.5%, because export sizes round to multiples of 8 and 4 (§9.3); that sub-pixel stretch is accepted.
 
 **Formats:** FBOs are RGBA8. Use RGBA16F, when `EXT_color_buffer_float` is present, for blur and bloom chains only.
+
+**Contexts:** one WebGL2 context per window: the preview canvas in the editor, which also renders the asset panel's hover tiles (`renderTile`, §8.6), and one `OffscreenCanvas` in the export window. Chromium keeps about 16 live contexts per renderer and drops the oldest, so no component creates its own. The editor recreates its compositor on `webglcontextlost`; in the export window a lost context fails the job with `EGPU`, and the user retries.
 
 ### 7.4 ColorAdjust → UberParams mapping (W3, `shared/render/plan/color.ts`)
 
@@ -1206,6 +1292,8 @@ export declare class StaticSources {
 | temperature / tint | `temp = 0.8·v` / `tint = 0.6·v` |
 | hue | `hueDeg = 180·v` |
 | highlights / shadows | `highlights = v` / `shadows = v` |
+| whites / blacks | `whites = v` / `blacks = v`. W4 adds them to the R§12.2 shader right after highlights/shadows as `c += 0.15·(blacks·(1−c)³ + whites·c³)`, which is monotonic for \|v\| ≤ 1 and neutral at 0 |
+| clarity (P1) | `ColorPass.clarity = v`: a local-contrast pre-pass (unsharp mask with σ = 0.02·H, amount 0.5·v) before the uber math |
 | fade (0..1) | `fade = 0.6·v` |
 | vignette (−1..1) | `vignette = v`, `vigSoft = 0.6` |
 | grain (0..1) | `grain = v` |
@@ -1236,20 +1324,29 @@ Filter preset params in `shared/catalog/filters.ts` are written directly as `Par
 rAF tick (main thread, PreviewEngine)
   t = clock.now()                                  // audio-clock derived when playing; playhead when paused
   plan = buildFramePlan(project, t, 'preview')     // < 0.3 ms
-  need = plan's video SourceRefs (assetId, sourceTime) + lookahead (next 3–8 frames while playing)
+  need = plan's video SourceRefs (assetId, clipId, frame) + lookahead (next 3–8 frames while playing)
   decodeClient.request(need)                        // postMessage, generation-tagged
-  sources.updateFromWorker()                        // newest planes with PTS ≤ sourceTime per (assetId, clip)
+  sources.updateFromWorker()                        // the decoded frame at each ref's slot mid-point (§6.1)
   await staticSources.prepare(plan)                 // text/emoji/images (cached; normally a no-op)
   compositor.render(plan, previewSources)
   playheadStore.setState({ t }) (throttled to 30 Hz for React; timeline canvas reads every frame)
+
+every 100 ms while playing, and on seek
+  upcoming = clipsInRange(project, t, t + 1.5 s, video)   // includes transition handles
+  decodeClient.preroll(upcoming)                    // readers opened and decoded to their first frame before the cut
 ```
 
 **Decode worker (`src/engine/decode.worker.ts`):**
-- Keeps an LRU of up to 8 `Input`s. A **reader** is keyed by `(assetId, clipId)`, so two clips from one asset decode independently.
+- Keeps an LRU of up to 8 `Input`s, keyed by **URL**. Preview URLs are versioned (§11): when an asset's preview file changes (the copy finished, or a re-transcode), the old `Input` and its readers are dropped instead of reading the new file at stale byte offsets.
+- **Readers** are pooled per asset, at most 12 open in total. A request `(assetId, frame, clipId)` goes to a reader whose next frame is at or shortly before `frame` (within 2 s) and that serves no other layer in the same tick; `clipId` only breaks ties.
+  - Consecutive clips cut from one source (split, then delete a middle part) keep decoding seamlessly instead of re-seeking at every cut. Keying readers by `(assetId, clipId)` would seek at every split point during playback.
+  - Two layers of one asset at different times (a transition after a split) get two readers.
+- **Pre-roll:** `preroll(upcoming)` opens or reassigns readers for clips that start within the next 1.5 s and decodes them up to their first frame, so a cut never waits for a keyframe seek. Readers unused for 2 s are closed.
 - **Playback:** each reader runs a forward async iterator, `sink.samples(startSec)`, keeping a queue of 4–8 decoded frames ahead of the requested time.
   - When the request jumps backwards, or forwards by more than 2 s, it restarts the iterator.
   - Otherwise it drains forward (OpenCut's video-cache pattern, R§5.1).
-- **Paused / scrubbing:** it uses `sink.getSample(t)`.
+  - At high rates (§6.1) it uses a `getSample` per frame instead.
+- **Paused / scrubbing:** it uses `sink.getSample((frame + 0.5) / R)`, the slot mid-point (§6.1).
   - A **generation counter** drops stale results.
   - While dragging the playhead, the newest request wins and intermediate ones are cancelled.
 - **Per decoded sample:**
@@ -1258,27 +1355,36 @@ rAF tick (main thread, PreviewEngine)
   3. `frame.close()` and `sample.close()`, **always**.
   4. Transfer the `ArrayBuffer`.
   - Buffers come from a per-reader pool that the main thread returns after upload.
-- **Timestamps:** subtract `await track.getFirstTimestamp()` from every sample timestamp, so source time 0 is the first frame (export does the same through ffmpeg `-ss` semantics). A frame is valid for `[ts, ts + duration)`.
-- **Rotation:** report `track.rotation`. The compositor applies it (`VisualLayer.rotation`). Transcoded previews are already upright, with rotation 0.
+- **Timestamps:** subtract `await track.getFirstTimestamp()` from every sample timestamp, so source time 0 is the first frame. Export anchors its grid at `asset.startOffset`, the same frame as seen by ffmpeg (§9.4). MP4s whose edit list trims content at the start are always transcoded (§10.1), because there the two demuxers may disagree about which frame comes first.
+- **Rotation:** report `track.rotation` with each frame; PreviewSources puts it on the `SourceTexture` and the compositor applies it. Transcoded previews are already upright, with rotation 0.
 
 **PreviewSources (`src/engine/PreviewSources.ts`):**
 - Holds the current uploaded `SourceTexture` per `(assetId, clipId)`, as 3 textures reused via `texSubImage2D`.
 - If the needed frame is not decoded yet, it keeps the previous texture (no stall) and increments `stats.lateFrames`.
 - When paused it waits up to 250 ms for an exact frame before drawing.
+- Matrix and range come from `MediaDerived.preview.color` when it decodes a preview copy, and from `asset.video.effectiveColor` when it decodes the original (D4).
+- While a needed copy is still being made, it decodes the original if `MediaDerived.preview.interim === 'original'`; otherwise it returns `null` and the player draws a "Preparing n%" placeholder for that layer.
 
 **Audio engine (`src/engine/AudioEngine.ts`):**
 - `ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' })`.
 - **Clock:**
-  - On play from `T0`: `ctxT0 = ctx.currentTime + 0.05`.
-  - `now = T0 + (ctx.currentTime − ctxT0 − outputLatency) × shuttleRate`, where `outputLatency = ctx.outputLatency || ctx.baseLatency`.
-  - The video frame shown is the one for `now`, which therefore matches what is audible. **Never use `performance.now()` for media time.**
+  - **Pre-roll:** on play from `T0`, the clock starts when the first 0.5 s of audio of every active segment is decoded, or after 300 ms at most: `ctxT0 = ctx.currentTime + 0.05`.
+  - Each rAF reads `ts = ctx.getOutputTimestamp()`, computes the context time audible right now as `a = ts.contextTime + (performance.now() − ts.performanceTime) / 1000`, then `now = T0 + (a − ctxT0 + settings.avOffsetMs / 1000) × shuttleRate`.
+    - `getOutputTimestamp` already accounts for the output latency, so it is not subtracted again. When it is unavailable or returns zeros, fall back to `ctx.currentTime − (ctx.outputLatency || ctx.baseLatency)`.
+    - `performance.now()` only interpolates between audio-clock updates; it is never a second media clock.
+  - `now` is slew-limited: it never runs backwards, and corrections above 2 ms per frame are spread over 100 ms.
+  - The video frame shown is the one for `now`, which therefore matches what is audible.
+  - **Degraded clock:** if `ctx.state !== 'running'`, or the audible time has not advanced for 200 ms while playing (device removed, PipeWire sink switch), the engine continues on `performance.now()`, shows a "No audio output" chip, and returns to the audio clock on `statechange`. Otherwise video would freeze with the audio device. `getStats().clockMode` reports `'audio' | 'fallback'`.
 - **Scheduler:** runs every 100 ms (`setInterval`, plus a check on each rAF). It covers `[now, now + 1.5 s]` using `buildAudioPlan(project, now, now + 1.5 s)`.
-  - For each segment, it fetches decoded `AudioBuffer`s from `AudioBufferSink.buffers(srcStart, srcEnd)` (main thread, mediabunny; audio decoding is cheap), cached in 2 s chunks per `(assetId, variant)`.
-  - It creates `AudioBufferSourceNode → GainNode → masterGain → destination`, calling `start(when, offset, dur)`.
-- **Gain:** sample `clipGainAt(project, clipId, t)` at 100 Hz into `gain.setValueCurveAtTime(curve, when, dur)`. This covers volume keyframes, fades, mute and track mute.
+  - For each segment, it fetches decoded `AudioBuffer`s with `AudioBufferSink.buffers(…)` (main thread, mediabunny; audio decoding is cheap) from `MediaDerived.audio[segment.audioStream]`: the original's stream when its codec is preview-safe, else the derived WAV (§10.4). Buffers are cached in 2 s chunks per `(assetId, stream, file)`.
+  - **Stream time:** source time `s` plays the sample at `firstTs + s + asset.startOffset − audio.startTime`, where `firstTs` is mediabunny's first timestamp of that track (0 for a derived WAV). The A/V offset inside a file therefore comes from ffprobe in both pipelines (export uses the same expression, §9.4), not from each demuxer's own edit-list handling. Times before the stream's first sample are silence. T-AUDIOOFFSET checks that both pipelines decode the same samples.
+  - It creates `AudioBufferSourceNode → GainNode → masterGain → destination`, calling `start(when, offset, dur)`. The chunks of one segment are scheduled back to back at exact sample-frame times.
+  - A node whose `when` has already passed is started as `start(ctx.currentTime, offset + lateness)`. Starting it late with its original offset would shift that whole chunk's audio against the video.
+  - **Channels:** Web Audio's speaker rules upmix mono to both channels at unity and downmix 5.1 to `L + 0.7071·(C + Ls)`. Every ffmpeg audio path reproduces exactly these matrices (D19).
+- **Gain:** sample `clipGainAt(project, clipId, t)` at 100 Hz into `gain.setValueCurveAtTime(curve, when, dur)`, one curve per chunk node, after `cancelScheduledValues`. This covers volume keyframes, fades (linear in amplitude), mute and track mute.
 - **Speed:**
   - `preservePitch=false`: `source.playbackRate = rate`.
-  - `preservePitch=true` and `rate≠1`: play the **stretched** derived file `media://asset/<id>/stretched/<rate>`, an atempo-processed whole-asset AAC from main (§10.4), at playbackRate 1, mapping `stretchedT = srcT / rate`. Until it is ready, play with playbackRate (pitch-shifted) and show a small "preparing audio" chip on the clip.
+  - `preservePitch=true` and `rate≠1`: play the **stretched** derived file `media://asset/<id>/stretched/<stream>/<rate>?v=<version>`, a 48 kHz stereo WAV of the whole stream run through `atempoChain(rate)` in main (§10.4), at playbackRate 1. It maps `stretchedT = (s + asset.startOffset − audio.startTime) / rate`. WAV, not AAC, so there is no encoder priming to compensate. Until it is ready, play with playbackRate (pitch-shifted) and show a small "preparing audio" chip on the clip.
 - **Edits during playback:** reschedule from `now`, stop any nodes not in the new plan, and keep a 30 ms de-click ramp on stop and start.
 - **Shuttle:**
   - J/L step through ±1×, 2×, 4× and 8×; K stops.
@@ -1304,14 +1410,18 @@ rAF tick (main thread, PreviewEngine)
 
 ### 8.5 Pitfalls the implementation must handle
 1. **Close every `VideoFrame`/`VideoSample`.** Leaked frames stall decoders. Put an assertion counter in dev builds.
-2. **Normalize the first timestamp** in preview and `startOffset` in export, or they drift apart by 1–2 frames (R§10).
-3. **Rotation:** a raw VideoFrame is **not** rotated (R§8 B). Apply `track.rotation` in the compositor.
+2. **Normalize the first timestamp** in preview, and anchor export at `startOffset` (the video stream's start, not the container's), or they drift apart by 1–5 frames (R§10; measured in §18.1).
+3. **Rotation:** a raw VideoFrame is **not** rotated (R§8 B). Report `track.rotation` on the `SourceTexture`; the compositor applies it.
 4. **High-refresh displays:** on 144 Hz+ monitors Chromium throttles VideoDecoder (R§5.4). Cap decode-ahead to what is needed and do not tie decode to rAF.
 5. **`media://` CORS:** a fetch from `http://localhost:5199` or `app://` needs `Access-Control-Allow-Origin: *` and exposed range headers (R§7.1). mediabunny `UrlSource` relies on Range requests, and the handler must return correct `206` responses.
 6. **Silent decode failure:** if `VideoDecoder.isConfigSupported` fails for a "preview-safe" file, mark it for transcode at once (`media.requestTranscode`).
 7. **Fit plane uploads to dimensions.** Odd widths have chroma width `ceil(w/2)`. Set `UNPACK_ALIGNMENT = 1` and use the copyTo layout strides.
 8. **Do not re-render React at 60 Hz.** The playhead is read outside React (§4.2).
 9. **AudioContext suspended:** in Electron it should start running, but call `ctx.resume()` on the first user gesture anyway.
+10. **Space after a click:** toolbar and icon buttons must not keep focus after a pointer click (`preventDefault` on `mousedown`), or Space re-activates the last clicked button instead of playing. Buttons focused by keyboard keep their native Space.
+11. **Main-thread budget:** the compositor runs on the main thread in v1. During playback React re-renders only the timecode and the ◇ states (30 Hz), never the inspector body or the asset grid. Dev builds log long tasks over 16 ms. Contingency if F11d fails: move `PreviewSources` and `Compositor` into the decode worker with `transferControlToOffscreen`. Neither touches the DOM, so that move needs no API change.
+12. **Caches are capped:** decoded thumbnail `ImageBitmap`s (`src/media-cache`) at 200 MB LRU, the text texture cache at 256 MB.
+13. **Font readiness:** never rasterize text with a font that is still loading. Bundled and project fonts are awaited on project open, and text cache keys include the font epoch, which bumps whenever a face finishes loading (§10.6). Otherwise a fallback-font bitmap stays cached under an unchanged key.
 
 ### 8.6 PreviewEngine API (`src/engine/index.ts`, W5)
 ```ts
@@ -1329,7 +1439,13 @@ export interface PreviewEngine {
   getViewport(): { scale: number; offsetX: number; offsetY: number; width: number; height: number };
   renderStill(t: Ticks, size?: { width: number; height: number }): Promise<{ width: number; height: number; rgba: Uint8Array }>;
   samplePixel(canvasX: number, canvasY: number): Promise<[number, number, number]>; // eyedropper (pre-chroma source colour of top layer)
-  getStats(): { fps: number; lateFrames: number; decodeQueue: number; avDriftMs: number; renderMs: number };
+  /** Asset-panel hover tiles (effects, transitions, filters): renders a small plan on the preview's own context into an
+   *  ImageBitmap, between frames. No component creates its own WebGL context (§7.3). */
+  renderTile(spec: { plan: FramePlan; width: number; height: number }): Promise<ImageBitmap>;
+  /** P1 source mode: play one asset alone in the player; null returns to the timeline. */
+  previewSource(src: { assetId: ID; in?: Ticks; out?: Ticks } | null): void;
+  getStats(): { fps: number; lateFrames: number; decodeQueue: number; avDriftMs: number; renderMs: number;
+                clockMode: 'audio' | 'fallback'; openReaders: number };
   onEnded(cb: () => void): () => void;
 }
 export const previewEngine: PreviewEngine;
@@ -1367,12 +1483,17 @@ export interface ExportRequest {
   bitrate: { mode: 'lower' | 'recommended' | 'higher' } | { mode: 'custom'; kbps: number; rc: 'vbr' | 'cbr' };
   audio: { enabled: boolean; kbps: 128 | 192 | 256 | 320 };
   range: { start: Ticks; end: Ticks } | null;   // P1
+  colorSpace: 'rec709-sdr';             // shown read-only in P0; P2 adds 'rec2020-hlg' | 'rec2020-pq'
+  debug?: { stillsAt: Ticks[]; outDir: string };  // LINCUT_TEST only: write pre-encode RGBA stills (T-PARITY)
 }
 ```
+The dialog's fps defaults to `project.canvas.fps`.
 
 **Output size:**
 - The short side comes from `resolution`. The long side is `round(short × aspect)`.
 - **Width is rounded to a multiple of 8, and height to a multiple of 4.** This is required by the YUV packing (§9.5).
+- If the long side would exceed 8192, the short side is reduced until it does not, and the dialog says so.
+- **Encoder size limits:** `h264_nvenc` accepts at most 4096 px per side and `hevc_nvenc` 8192; VAAPI limits come from the trial encode. The chain skips an encoder whose limit the output exceeds (2160p 21:9 is 5040×2160, so H.264 uses `libx264`), and the dialog names the encoder that will run. Without this, the NVENC failure looks like a crash and falls back silently to a slow encoder.
 - Examples:
 
 | Canvas | Export size |
@@ -1391,6 +1512,8 @@ export interface ExportRequest {
 
 `av1_nvenc` is never offered on Ampere: the trial encode fails (R§6.8).
 
+**Fallback rules:** an encoder is skipped, and marked failed for the session, only for an **initialisation** failure: it fails to spawn, or exits with an encoder or device error before it accepts the first frame. Output I/O errors (`ENOSPC`, `EACCES`, `EIO`) never trigger a fallback; they end the job with that code. Otherwise a full disk would blacklist NVENC and then fail again in libx264.
+
 **Rate control:**
 
 | Encoder | Lower | Recommended | Higher | Fixed args |
@@ -1407,14 +1530,18 @@ export interface ExportRequest {
 ```
 -hide_banner -nostats -loglevel error -progress pipe:1 -y
 -f rawvideo -pix_fmt yuv420p -s {W}x{H} -framerate {num}/{den} -i pipe:0
-[-f f32le -ar 48000 -ac 2 -i {tmp}.f32]
+[-f f32le -ar 48000 -ac 2 -i file:{tmpDir}/audio.f32]
 -map 0:v [-map 1:a -c:a aac -b:a {kbps}k -ar 48000]
-{encoder args} -g {2×fps} -pix_fmt yuv420p
--colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv
-[-movflags +faststart] -shortest {outputPath}.part.{ext}
+{encoder args} -g {round(2×fps)} -pix_fmt yuv420p
+-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -chroma_sample_location center
+[-movflags +faststart] -f {mp4|mov} file:{dir}/{name}.part.{ext}
 ```
 - `+faststart` applies to both mp4 and mov.
 - The VAAPI path inserts its `-vf` before the encoder.
+- There is **no `-shortest`**. The mixer writes exactly `round(N × tpf × 48000 / TPS)` stereo frames (silence where nothing plays), so both streams already have the right length; `-shortest` can trim the last video frames.
+- Every input and output path is passed as `file:<absolute path>` by W2's `input()` helper, in every builder. Otherwise ffmpeg interprets `concat:`, `http:` or a leading `-` in a path from a crafted project file.
+- The `.part` file sits next to the target as `{name}.part.{ext}`, and the muxer is named explicitly (`-f`).
+- **Preflight:** before spawning anything, check that the target directory is writable and that free space (`fs.statfs`) covers 1.2 × the estimated size plus the temp audio (`duration × 384 kB/s`); otherwise fail with `ENOSPC` before any work is done.
 
 **Size estimate in the dialog:** `bitsPerPixel × W × H × fps × duration`. bpp per preset:
 
@@ -1428,35 +1555,44 @@ Add audio as `kbps × duration`, and show it as "≈ N MB".
 ### 9.4 Runner algorithm (`src/export-window/runner.ts`, W6)
 1. **Prepare (0–2%):**
    - Receive the job.
-   - Load the bundled fonts and every font family used by text clips (`document.fonts.load('700 80px "Family"')`), plus Noto Color Emoji.
+   - Call the shared font loader (`shared/render/text/fonts.ts`, the same call the editor makes, §10.6). It registers the namespaced bundled and project faces from `ExportJob.fonts`, awaits every family and weight the text clips use, and loads the bundled emoji font. Families that resolve to a fallback are reported as progress warnings.
    - Build the frame count: `N = ceil(duration / tpf(exportFps))`.
    - Create `OffscreenCanvas(W, H)`, the `Compositor({mode:'export'})`, `StaticSources` and `ExportSources`.
 2. **Audio (2–10%):**
    - `buildAudioPlan(project, 0, duration)`.
-   - Process the timeline in 10 s windows. Each active segment has a streaming `PcmReader`, which is ffmpeg decoding that clip's source range:
+   - Process the timeline in 10 s windows. Each active segment has a streaming `PcmReader`, which is ffmpeg decoding that clip's source range from stream `n = asset.audioStreams[segment.audioStream].ordinal`:
      ```
-     ffmpeg -nostdin -v error -ss {srcStartSec} -i {orig} -t {srcDurSec} -map 0:a:{idx}
-       -af "{atempo-chain | asetrate+aresample},aresample=48000,aformat=sample_fmts=flt:channel_layouts=stereo"
+     ffmpeg -nostdin -v error -ss {startOffset − formatStart + srcStartSec} -i file:{orig} -t {srcDurSec} -map 0:a:{n}
+       -af "aresample=48000,{panFilter(layout)},{atempoChain(rate) | asetrate=48000*{rate},aresample=48000},aformat=sample_fmts=flt:channel_layouts=stereo"
        -f f32le pipe:1
      ```
-     The atempo chain splits rate into factors within 0.5–2.0 when `preservePitch`. When not, use `asetrate=48000*rate,aresample=48000`.
+     - **Seek target:** ffmpeg's input `-ss` is relative to the container start, so this decodes from absolute `startOffset + s`, the same sample the preview plays for source time `s` (§8.3). If that instant precedes `audio.startTime`, the reader emits the difference as leading silence.
+     - **Resample first.** `asetrate` reinterprets the current sample rate, so on a 44.1 kHz source a bare `asetrate=48000*rate` plays 8.8% fast (measured: 1.8375 s instead of 2.000 s).
+     - **Channels** (`panFilter`, matrices from `shared/render/plan/channels.ts`, D19): mono `pan=stereo|c0=c0|c1=c0`; stereo passthrough; quad `pan=stereo|c0=0.5*c0+0.5*c2|c1=0.5*c1+0.5*c3`; 5.1 `pan=stereo|c0=c0+0.7071*c2+0.7071*c4|c1=c1+0.7071*c2+0.7071*c5` (LFE dropped, as Web Audio does); other layouts use ffmpeg's default with a warning. Never leave the upmix to `aformat`: it is −3 dB for mono (measured).
+     - `atempoChain(rate)` (W2) splits the rate into factors within 0.5–2.0 when `preservePitch`. Clips that preview from a stretched or processed WAV (D20) read that WAV instead, at `-ss (s + startOffset − audio.startTime)/rate`, with no further filters. The runner generates a missing WAV into its temp dir with the same W2 builder.
+     - Readers run with concurrency ≤ 4 and are reused across contiguous segments of one asset and stream.
    - Mix: `mix[i] += sample × clipGainAt(project, clipId, t)`. The gain is evaluated every 10 ms and linearly interpolated, exactly like the preview curve. Clamp to [−1, 1].
-   - Append to `{tmp}/audio.f32`.
-   - Skip this step when no audible clips exist or `audio.enabled` is false.
+   - Append to `{tmpDir}/audio.f32`, exactly `round(N × tpf × 48000 / TPS)` frames in total.
+   - When `audio.enabled` is false, skip this step and the audio input. When it is true and nothing is audible, write silence of that length, so every export has an audio track of the right duration.
 3. **Video (10–99%), for n = 0..N−1:**
    1. `t = n × tpf`, then `plan = buildFramePlan(project, t, 'export')`.
    2. `await exportSources.prepare(plan)`.
-      - Each video `SourceRef` maps to a `VideoDecoderProc` for `(assetId, clipId)`, opened about 1 s before the clip's first use (and before the transition window) and killed after its last use:
+      - Each video `SourceRef` is served by a `VideoDecoderProc`. Decoders are pooled per asset like preview readers: a clip whose first frame continues where an open decoder of that asset stands (a split) reuses it. A new decoder opens about 1 s before the clip's first use (and before the transition window) and is killed after its last use.
+      - **Recipe (D18; built by W2's `videoDecodeArgs`, which frame extraction also uses).** Let `R = asset.video.conformFps`, `s0 = round(startOffset × R)` (the stream's first slot on the file's absolute 1/R grid) and `m = max(0, firstFrame − round(R × 1 s))` (one second of pre-roll slots):
         ```
-        ffmpeg -nostdin -v error [-hwaccel cuda] -ss {srcStartSec} -i {orig} -map 0:v:0
-          -vf "fps={assetFpsNum}/{assetFpsDen}[,scale=w:h:flags=bicubic][,tonemap chain if hdr (P2)],format=yuv420p"
-          -f rawvideo pipe:1
+        ffmpeg -nostdin -v error [-hwaccel cuda] -copyts
+          -ss {max(0, (s0 + m − 0.5)/R − formatStart)} -i file:{orig} -map 0:v:0
+          -vf "fps={R}:start_time={(s0 + m)/R}{conformFilters(asset, 'export')}[,scale=w:h:flags=bicubic],format=yuv420p"
+          -fps_mode passthrough -f rawvideo pipe:1
         ```
-        `-ss` before `-i` is accurate when transcoding (R§8 A). Scale down only if the source is more than 2× the needed size.
-      - The decoder reads frames sequentially. Frame k has PTS `srcStart + k/assetFps`. It advances (discarding frames) to `k = floor((sourceTime − srcStart) × assetFps + 1e-6)`. Exactly the same frame is kept when k does not change (slow motion), and frames are skipped for fast motion.
-      - The 3 planes upload to R8 textures with matrix/range from `ColorInfo`. Unknown matrix means bt709 if height ≥ 720, else bt601. Unknown range means tv.
+        - Output frame `j` is conform-grid frame `m + j`, for CFR and VFR sources alike; on VFR sources it matches the preview copy's conform slot for slot (verified, §18.1).
+        - Seeking half a slot early keeps the frame that is on screen at the slot. Seeking to the source time itself drops it, and an unanchored grid after the seek, or ffmpeg's default output-side frame-rate sync, shifts every frame when the video stream starts after the container (all three measured).
+        - The pre-roll lets `fps` and `yadif` settle, so VFR gaps or deinterlacing near the seek point never change the frames used.
+      - The decoder reads frames sequentially and advances (discarding frames) to `j = ref.frame − m`. The same frame is kept when the index does not change (slow motion), and frames are skipped for fast motion. At high rates (§6.1) it reopens with a new seek per output frame.
+      - `conformFilters(asset, 'export')` adds deinterlacing and the HDR tone map exactly as in the preview copy (D17). Scale down only if the source is more than 2× the needed size.
+      - The 3 planes upload to R8 textures with matrix/range from `asset.video.effectiveColor` (bt709/tv after a tone map).
       - `-hwaccel cuda` is used when capabilities report it; decoding falls back to software when the process fails in its first second.
-      - Images load via `createImageBitmap(new Blob([fs.readFileSync(path)]), {premultiplyAlpha:'premultiply', colorSpaceConversion:'default'})`.
+      - Images load through W4's `decodeImage(new Blob([await fs.promises.readFile(path)]))`, the same decoder and options the preview uses.
    3. `compositor.render(plan, exportSources)`.
    4. `buf = await compositor.readYuv420()` (triple-buffered: frame n renders while n−2 reads back).
    5. `await encoder.write(buf)`, which honours `drain`, and rejects on EPIPE or encoder exit.
@@ -1464,11 +1600,12 @@ Add audio as `kbps × duration`, and show it as "≈ N MB".
 4. **Finalize (99–100%):**
    - `stdin.end()`, then await exit code 0, then rename `.part.{ext}` to the final name, and delete the temp dir.
    - Probe the output with ffprobe as a sanity check: duration within 1 frame and streams present.
-5. **Fallback:** if the encoder fails to spawn, or exits non-zero before 30 frames are written, mark that encoder failed for this session, restart **step 3** with the next encoder in the chain, and report `fellBackFrom`.
+5. **Fallback:** if the encoder fails to initialise (spawn failure, or an encoder/device error before it accepts the first frame; §9.3), mark that encoder failed for this session, restart **step 3** with the next encoder in the chain, and report `fellBackFrom`. I/O errors end the job instead.
 6. **Cancel:**
    - Main sends `exportwin:cancel`.
    - Kill all children with SIGTERM, then SIGKILL after 2 s.
    - Delete the `.part` file and the temp files, then report `cancelled`.
+7. **Crash safety:** the runner reports every child PID to main as it spawns and reaps them (`exportwin:pids`). If the export renderer dies or hangs (`render-process-gone`, or `unresponsive` for 10 s), ExportHost kills those PIDs, deletes the `.part` and temp files, and reports `error` with code `ECRASH`. The OS does not kill the children of a dead renderer.
 
 ### 9.5 YUV420 packing (W4 `shaders/yuv-out.ts` + `readback.ts`)
 **Target:** an RGBA8 FBO of width `W/4` and height `1.5H`. Read back top-down (the shader flips rows), it is exactly one yuv420p frame of `W·H·1.5` bytes:
@@ -1481,7 +1618,7 @@ Add audio as `kbps × duration`, and show it as "≈ N MB".
 - `Cb = 128 + 224·(B − Y′)/1.8556`
 - `Cr = 128 + 224·(R − Y′)/1.5748`
 
-Here Y′ is the full-range luma (0..1). Chroma is the average of the 2×2 block (left/top siting). Values are written as `/255` normalized bytes.
+Here Y′ is the full-range luma (0..1). Chroma is the average of the 2×2 block, which is **centre** siting, not the H.264 default "left" (v1 of this spec called it left/top). The encoder is told so with `-chroma_sample_location center`; a player that ignores the flag shifts chroma by a quarter pixel, which is invisible. Values are written as `/255` normalized bytes with round-to-nearest.
 
 **Readback:**
 1. `readPixels(0, 0, W/4, 1.5H, RGBA, UNSIGNED_BYTE, 0)` into `PIXEL_PACK_BUFFER` `pbo[n%3]`.
@@ -1495,10 +1632,13 @@ Here Y′ is the full-range luma (0..1). Chroma is the average of the 2×2 block
 - Odd source dimensions have chroma plane width `ceil(w/2)`.
 - `out_time_ms` from `-progress` is in µs. Use frames written as the progress number instead (R§7.6).
 - Never buffer the whole output. Write `.part` and rename on success.
-- Apply `startOffset` consistently: ffmpeg `-ss` is relative to file start, matching preview's first-timestamp normalization.
-- **VFR:** the export decoder conforms with `fps=avg`. The preview transcode of a VFR source uses the same `fps=avg` conform (§10.3), so both pick identical frames.
+- Apply `startOffset` consistently: ffmpeg's input `-ss` is relative to the **container** start (`formatStart`), not to the video stream's first frame, so every seek adds `startOffset − formatStart`, and the `fps` grid is pinned to the stream start with `-copyts` (§9.4).
+- **VFR:** the preview copy and the export decoder both conform to `conformFps` on the file's absolute grid (§9.4, §10.3), so both pick identical frames. An unpinned `fps` after a mid-file seek, or `-fps_mode cfr` on the output, would not.
+- **Interlaced and HDR sources** go through `conformFilters` in export too; v1 of this spec deinterlaced and tone-mapped only the preview copy, so iPhone HLG footage would have exported washed out.
+- **Alpha in video sources** is dropped identically in both paths in P0 (`format=yuv420p`); the P1 matte stream restores it.
+- **Audio:** resample before `asetrate`, map channels with `panFilter`, select streams with `-map 0:a:{ordinal}` (§9.4).
 - **NVENC sessions:** limit to 1 export at a time, and pause NVENC preview-transcode jobs during export (JobQueue priority).
-- **Fonts:** await `document.fonts.ready` and an explicit `load()` for each family before frame 0, or text renders in a fallback font.
+- **Fonts:** run the shared font loader before frame 0 (§10.6), or text renders in a fallback font.
 - **Hidden window GPU context:** WebGL on an `OffscreenCanvas` is independent of window visibility. Verify `gl.getParameter(RENDERER)` is not SwiftShader, and report it in diagnostics.
 
 ---
@@ -1506,14 +1646,16 @@ Here Y′ is the full-range luma (0..1). Chroma is the average of the 2×2 block
 ## 10. Media pipeline and caches
 
 ### 10.1 Import (W2 `media/service.ts`)
-1. Expand the paths. Recurse into folders by extension: video `mp4 m4v mov mkv webm avi mts m2ts 3gp`, audio `mp3 m4a aac wav flac ogg opus`, image `png jpg jpeg webp bmp gif`. GIF is treated as an image (first frame) in v1.
+1. Expand the paths. Recurse into folders by extension: video `mp4 m4v mov mkv webm avi mts m2ts 3gp`, audio `mp3 m4a aac wav flac ogg opus`, image `png jpg jpeg webp bmp gif avif`. P1 adds `heic heif` (converted to a cached PNG with `heif-convert` when present; ffmpeg 6.1 cannot read HEIF), `cube` (kind `lut`) and `ttf otf woff2` (kind `font`). GIF is treated as an image (first frame) in v1. ffprobe runs with concurrency 4.
 2. **ffprobe** (R§7.2 `parseProbe`, extended to fill `MediaAsset`):
    - `rotation` comes from the Display Matrix.
    - Display size has rotation and SAR applied.
-   - `fps` is `avg_frame_rate`.
+   - `fps` is `avg_frame_rate`; `conformFps` is `fps` for CFR and `snapFps(avg)` for VFR.
    - `isVFR` uses the r/avg heuristic, confirmed with `vfrdet -t 10` if the heuristic flags it.
-   - `startOffset` is the stream `start_time`.
-   - Images are classified by codec (`png, mjpeg, webp, bmp, tiff, gif`) or `format_name` containing `image2`/`_pipe`.
+   - `startOffset` is the primary stream's `start_time` (video, else audio); `formatStart` is `format.start_time`; each `AudioInfo.startTime` is its own stream's `start_time`. They differ whenever the video starts after the audio (B-frame delay without an edit list, camera and TS files), and §9.4 needs all three.
+   - `audioStreams` lists every audio stream in container order with its `ordinal`. `-map 0:a:{ordinal}` is the only form any builder uses: the absolute stream index in `-map 0:a:N` picks the wrong stream or none (`0:a:1` fails on an ordinary MP4 whose audio is stream 1, and with `?` it silently drops the audio; measured).
+   - `effectiveColor` is resolved here, once (`shared/model/color.ts`).
+   - Images are classified by codec (`png, mjpeg, webp, bmp, tiff, gif`) or `format_name` containing `image2`/`_pipe`. Their display size applies the EXIF Orientation tag (orientations 5–8 swap width and height), read by `media/scan.ts`. ffprobe does not report it, while both windows' decoders apply it (`imageOrientation: 'from-image'`), so a phone photo would otherwise lay out stretched.
 3. **Fingerprint:** sha1 of the 8-byte size plus the first 1 MiB plus the last 1 MiB.
 4. **Register** `assetId → path` (and derived files) in the protocol allowlist.
 5. **Decide preview mode:**
@@ -1522,14 +1664,15 @@ Here Y′ is the full-range luma (0..1). Chroma is the average of the 2×2 block
      - ≤ 1920×1080 (by area);
      - CFR;
      - progressive;
+     - SDR (transfer not PQ/HLG);
      - GOP ≤ 2 s (from a quick keyframe scan of the first 10 s, using `-skip_frame nokey`);
-     - the container is mp4/mov/m4v/webm/mkv;
-     - audio is aac, mp3, opus, vorbis or flac, or there is no audio.
-   - **Otherwise transcode** (`source: 'transcode'`), recording `reason` (e.g. `"hevc"`, `"prores"`, `"vfr"`, `">1080p"`, `"long-gop"`, `"audio:pcm_s24le"`).
-   - **Audio-only** with an unsupported codec transcodes to `.m4a` (AAC 192k, 48k).
+     - the container is mp4/mov/m4v/webm/mkv, with no content-trimming edit list (MP4/MOV whose video `elst` starts more than half a frame after the first sample's composition time; read by `media/scan.ts`) and, for Matroska/WebM, a Cues element (without one, every seek scans the file).
+   - **Otherwise transcode** (`source: 'transcode'`), recording `reason` (e.g. `"hevc"`, `"prores"`, `"vfr"`, `">1080p"`, `"long-gop"`, `"interlaced"`, `"hdr"`, `"edit-list"`, `"no-cues"`).
+   - **Interim preview** while the copy is made: `interim: 'original'` when every reason is `>1080p`, `long-gop`, `vfr` or `no-cues` and the codec is h264/vp9/av1 8-bit 4:2:0 (seeks are slow, and VFR frame times differ until the copy is ready); otherwise `'placeholder'`.
+   - **Audio** is judged per stream and independently of video: a stream whose codec is aac, mp3, opus, vorbis or flac previews from the original; any other (`pcm_s24le` in MOV, `ac3`, …) gets a derived `audio_<ordinal>.wav` (§10.4), and so does an audio-only file with such a codec.
    - **Images** need no preview copy.
    - The renderer double-checks with `VideoDecoder.isConfigSupported`. On failure it calls `media.requestTranscode(assetId)`.
-6. **Queue jobs** (§10.2): preview transcode (if needed), thumbnails (pass 1 keyframes, then pass 2 exact), and peaks (if audio).
+6. **Queue jobs** (§10.2): preview transcode (if needed), derived preview audio (if needed), thumbnails (pass 1 keyframes, then pass 2 exact), and peaks (if audio).
 
 ### 10.2 JobQueue (W2 `media/jobs.ts`)
 
@@ -1539,10 +1682,12 @@ Here Y′ is the full-range luma (0..1). Chroma is the average of the 2×2 block
 | `transcode` (x264 fallback) | 2, `-threads 4`, `nice 10` | |
 | `thumbs` | 2 | |
 | `peaks` | 2 | |
-| `stretch` (audio) | 2 | |
+| `audio` (preview WAV, stretch, P1 processed) | 2 | high for clips on the timeline |
 | `frame` | 2 | |
 
 - Every job has an id, a type, an assetId, a status (`queued | running | done | error | cancelled`), a progress 0..1 and an error.
+- CPU work that is not an ffmpeg child (peaks reduction, fingerprint hashing, sheet metadata) runs in the `workers/cpu.ts` thread (D16).
+- Closing a project lowers its jobs to background priority. Removing an asset that no project uses cancels its jobs.
 - Updates emit `jobs:update` and `media:derived`.
 - Cancelled with SIGTERM.
 - Results are written atomically to the cache (tmp + rename).
@@ -1550,16 +1695,20 @@ Here Y′ is the full-range luma (0..1). Chroma is the average of the 2×2 block
 
 ### 10.3 Preview transcode args (`shared/ffmpeg-args/media.ts`, W2; R§7.3)
 ```
-ffmpeg -hide_banner -nostdin -y [-hwaccel cuda] -i {orig} -map 0:v:0? -map 0:a:{idx}?
-  -vf "{fps=avg if VFR}{,yadif if interlaced}{,tonemap chain if hdr},scale=-2:'min(1080,ih)':flags=bicubic,format=yuv420p"
-  {-fps_mode cfr -r avg if VFR else -fps_mode passthrough}
+ffmpeg -hide_banner -nostdin -y [-hwaccel cuda] -i file:{orig} -map 0:v:0 -an
+  -vf "{fps={conformFps} if VFR}{conformFilters(asset, 'copy')},scale=-2:'min(1080,ih)':flags=bicubic,format=yuv420p"
+  -fps_mode passthrough
   -c:v h264_nvenc -preset p4 -tune ll -rc vbr -cq 23 -g 12 -bf 0 -forced-idr 1     (fallback: libx264 -preset veryfast -tune fastdecode -crf 20 -g 12 -bf 0)
   -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv
-  -c:a aac -b:a 160k -ac 2 -ar 48000 -avoid_negative_ts make_zero -movflags +faststart
-  -progress pipe:1 -nostats {cache}/preview.mp4
+  -avoid_negative_ts make_zero -movflags +faststart
+  -progress pipe:1 -nostats file:{cache}/preview.{v}.mp4
 ```
+- **Video only.** Preview audio never comes from the copy: it is the original's stream when its codec is preview-safe, else a derived WAV (§10.1, §10.4). Re-encoding AAC into the copy adds encoder priming, and `-avoid_negative_ts make_zero` then moved the video start by 26 ms relative to the audio (measured), changing the in-file A/V offset that both pipelines take from the original's ffprobe values.
+- **No output-side frame-rate sync.** Always `-fps_mode passthrough`; the `fps` filter alone conforms VFR. v1 of this spec used `-fps_mode cfr -r avg`, which padded the copy with 6 duplicates of the first frame on a file whose video starts after the container (measured), shifting every preview frame against export.
+- **`conformFilters(asset, target)`** (W2, D17) returns, in this order: `yadif=mode=0` if interlaced; the HDR tone map (R§7.3, ending in BT.709 tv) if `hdr`; and, for `target = 'copy'` only, a conversion to BT.709 limited range when `effectiveColor` is not already that (`scale=in_color_matrix={m}:in_range={r}:out_color_matrix=bt709:out_range=tv`). Export calls it with `'export'`, without the matrix conversion, because its shader uses `effectiveColor`. The copy is therefore always BT.709 tv, recorded in `MediaDerived.preview.color`. Tagging a BT.601 or full-range source as BT.709 without converting it, as v1 did, shifts colours between preview and export.
+- `{v}` is the cache version (fingerprint plus args version), so the preview URL changes whenever the file behind it does.
 - **Height ≤ 1080.** The research suggested 540p proxies (R§7.3), but a 1080p canvas preview at full quality needs 1080. P1 proxy mode adds 540/720 choices. NVENC handles this cheaply (1.6 s for 20 s of 1080p).
-- **Never retime CFR sources.** Time `t` in the preview file equals source time `t`, because `make_zero` and `start_time` are subtracted.
+- **Never retime CFR sources.** Frame `k` of the preview file is source frame `k`, because the copy starts at the stream's first frame and the preview subtracts the first timestamp.
 - The tonemap chain (zscale/hable, R§7.3) runs only for HDR sources.
 - Rotation is applied by ffmpeg's autorotate, so the preview is upright (rotation 0).
 
@@ -1569,9 +1718,11 @@ ffmpeg -hide_banner -nostdin -y [-hwaccel cuda] -i {orig} -map 0:v:0? -map 0:a:{
 |---|---|---|
 | **Thumbs**, pass 1 | `-skip_frame nokey -i {orig} -vf "fps=1,scale=-2:56,tile=10x10" -fps_mode passthrough -q:v 5 thumbs_k_%03d.jpg` | sheet metadata JSON `{tileW, tileH:56, cols:10, rows:10, every: 1 s, count}` |
 | **Thumbs**, pass 2 (exact, tiers every 1 s / 5 s / 20 s) | `-i {preview or orig} -vf "fps=1/{every},scale=-2:56,tile=10x10" -q:v 5 thumbs_{every}_%03d.jpg` | Use `-hwaccel cuda` for >1080p. The renderer picks the tier closest to one tile per clip-width-of-tile |
-| **Peaks** | `-i {orig} -map 0:a:{idx} -ac 1 -ar 8000 -f s16le pipe:1`, reduced in main to Int8 min/max pairs at 100 peaks/s | `peaks.bin` + `{peaksPerSec:100, length}`. The renderer builds mipmaps (25/s, 6/s) |
-| **Stretched audio** (`rate`, preservePitch preview) | `-i {orig} -map 0:a:{idx} -af "{atempo chain}" -c:a aac -b:a 160k -ar 48000 stretched_{rate}.m4a` | One per (asset, rate); LRU-evicted at 2 GB of stretched files |
-| **Frame extract** (cover; P1 freeze) | `-ss {t} -i {orig} -frames:v 1 -vf "scale=-2:'min(2160,ih)'" {out}.png` | |
+| **Peaks** | `-i file:{orig} -map 0:a:{ordinal} -ac 1 -ar 8000 -f s16le pipe:1`, reduced in the CPU worker to Int8 min/max pairs at 100 peaks/s | `peaks_{ordinal}.bin` + `{peaksPerSec:100, length}`. The renderer builds mipmaps (25/s, 6/s) |
+| **Preview audio** (stream codec not preview-safe) | `-i file:{orig} -map 0:a:{ordinal} -af "aresample=48000,{panFilter}" -c:a pcm_s16le -ar 48000 -ac 2 audio_{ordinal}.wav` | Starts at the stream's first sample; no priming. About 11 MB per minute |
+| **Stretched audio** (`rate`, preservePitch preview) | `-i file:{orig} -map 0:a:{ordinal} -af "aresample=48000,{panFilter},{atempoChain(rate)}" -c:a pcm_s16le -ar 48000 -ac 2 stretched_{ordinal}_{rate}.wav` | One per (asset, stream, rate); WAV avoids AAC priming offsets; LRU-evicted at 2 GB of stretched files |
+| **Processed audio** (P1: normalize, denoise, enhance voice, voice FX) | the same input, with the chain W2 builds from `AudioFx` (never a filter string sent by the renderer) → `processed_{ordinal}_{hash}.wav` | Played by the preview and read by export (D20) |
+| **Frame extract** (cover; P1 freeze) | the §9.4 decoder recipe (`videoDecodeArgs`, the same W2 builder export uses) with `,scale=-2:'min(2160,ih)'`, keeping output frame `index − m` as `{out}.png` | Picks the same frame as the plan's `frame` index |
 
 ### 10.5 Cache layout (W2 `paths.ts`)
 
@@ -1580,20 +1731,29 @@ ffmpeg -hide_banner -nostdin -y [-hwaccel cuda] -i {orig} -map 0:v:0? -map 0:a:{
 | Data (projects) | `$XDG_DATA_HOME/lincut` → `~/.local/share/lincut` | `LINCUT_DATA_DIR` |
 | Cache | `$XDG_CACHE_HOME/lincut` → `~/.cache/lincut` | `LINCUT_CACHE_DIR` |
 | Config | `$XDG_CONFIG_HOME/lincut` → `~/.config/lincut` | `LINCUT_CONFIG_DIR` |
+| State (logs) | `$XDG_STATE_HOME/lincut` → `~/.local/state/lincut` | `LINCUT_STATE_DIR` |
 
 ```
 ~/.local/share/lincut/projects/<projectId>/project.json, cover.jpg, media/, snapshots/
+~/.local/share/lincut/projects/index.json          (summaries from each save's ProjectHeader)
 ~/.local/share/lincut/trash/<projectId>/           (+ trash.json with deletedAt)
-~/.cache/lincut/media/<fingerprint>/preview.mp4, preview.json, thumbs_*.jpg, thumbs.json, peaks.bin, peaks.json, stretched_*.m4a
+~/.cache/lincut/media/<fingerprint>/preview.<v>.mp4, preview.json, thumbs_*.jpg, thumbs.json, peaks_*.bin, peaks.json,
+                                    audio_*.wav, stretched_*.wav, processed_*.wav
 ~/.cache/lincut/export-tmp/<jobId>/
-~/.config/lincut/settings.json, window-state.json, capabilities.json
+~/.config/lincut/settings.json, window-state.json (window bounds), capabilities.json
+~/.local/state/lincut/logs/main.log
 ```
-The settings dialog shows the cache size and a "Clear cache" button, which deletes `media/*` not referenced by any open project. Derived files are always regenerable.
+The settings dialog shows the cache size and a "Clear cache" button, which deletes `media/*` not referenced by **any project** in the projects folder; main knows their fingerprints from `index.json`. "Open project" alone would throw away every other project's copies. The cache is also LRU-limited to `settings.cacheLimitGB` (default 20), evicting unreferenced entries first. Derived files are always regenerable.
 
-### 10.6 Fonts (W2 `media/fonts.ts` + W3 `catalog/fonts.ts`)
-- **System fonts:** `fc-list : family style` → `FontFamily[]`, deduplicated and sorted.
-- **Bundled fonts** (OFL, `assets/fonts/*.woff2` + `OFL.txt`): Inter, Montserrat, Poppins, Bebas Neue, Oswald, Playfair Display, Lobster, Pacifico, Permanent Marker, Bangers, Roboto Slab, Noto Sans Arabic. Both windows load them through `FontFace`.
-- **Emoji:** system **Noto Color Emoji**, checked at startup. If it is missing, diagnostics warn and the sticker tab shows an install hint (`fonts-noto-color-emoji`).
+### 10.6 Fonts (W2 `media/fonts.ts` + W3 `catalog/fonts.ts` and `text/fonts.ts`)
+- **System fonts:** `fc-list --format '%{family[0]}\t%{style[0]}\t%{weight}\t%{slant}\t%{fontformat}\t%{file}\n'` → `FontFamily[]`.
+  - Keep only `TrueType` and `CFF`; Chromium cannot draw PCF, BDF or Type 1 fonts.
+  - Group by the first family name (plain `fc-list : family` prints comma-joined localized aliases), list numeric weights, and sort.
+- **Bundled fonts** (OFL, `assets/fonts/*.woff2` + `OFL.txt`): Inter, Montserrat, Poppins, Bebas Neue, Oswald, Playfair Display, Lobster, Pacifico, Permanent Marker, Bangers, Roboto Slab, Noto Sans Arabic.
+- **Namespacing:** bundled fonts are registered as `FontFace("LinCut <Family>")`, P1 imported fonts as `"LinCut Asset <id>"`, and the UI chrome uses its own `"LinCut UI"` face (W7's CSS, the same Inter files). Text styles store the display name plus `fontSource`. Inter is also installed system-wide on the target machine. With a shared family name, the editor could rasterize with system Inter while its FontFace is still loading and the export window with the bundled file, and the UI's CSS `@font-face` could shadow either.
+- **One loader:** `shared/render/text/fonts.ts` (W3) registers the faces and awaits `load()` for every family and weight a project uses. The editor calls it on project open and the export runner before frame 0, with the same face list (`ExportJob.fonts`). It keeps a `fontEpoch` counter that bumps whenever a face finishes loading; text cache keys include it. One helper quotes and escapes CSS family names.
+- **Missing fonts:** on project open, every `system` family in use is checked against `media.listFonts()`. Missing ones show a banner ("2 fonts missing, substituted with Inter") and are marked in the text inspector's font list. `document.fonts.check()` cannot detect a missing system font, so it is not used for this.
+- **Emoji:** the bundled OFL **Noto Color Emoji COLRv1** build (a few MB, registered as `"LinCut Emoji"`). It scales cleanly to any size and is identical on every machine. The system font may be absent, or may be the CBDT bitmap build that blurs above its 136 px strike. Diagnostics still report the system font.
 
 ---
 
@@ -1603,7 +1763,8 @@ The settings dialog shows the cache size and a "Clear cache" button, which delet
 - Channels are `namespace:method`. Request/response channels use `ipcRenderer.invoke` → `ipcMain.handle`. Events use `webContents.send` → `ipcRenderer.on`.
 - Every handler checks that `event.senderFrame.url` starts with `app://ui/`, or with `http://localhost:5199/` in dev. Export-window channels (`exportwin:*`) accept only the registered export webContents.
 - Payloads are structured-clone JSON plus `Uint8Array` only. There is **no Buffer** in the preload (Electron 45), and **pixels are never sent**.
-- Errors reject with `{code: string, message: string}`. Codes: `ENOENT`, `EPROBE`, `EFFMPEG`, `ECANCELLED`, `EINVALID`, `EBUSY`.
+- Errors reject with `{code: string, message: string}`. Codes: `ENOENT`, `EPROBE`, `EFFMPEG`, `ECANCELLED`, `EINVALID`, `EBUSY`, `ENOSPC`, `EACCES`, `EGPU` (WebGL context lost in export), `ECRASH` (export renderer died), `EUNSUPPORTED`.
+- Projects cross IPC as JSON **strings** (D16): the renderer serializes and parses; main only writes and reads bytes.
 
 ```ts
 // shared/ipc.ts — FROZEN. Owner W2.
@@ -1615,7 +1776,7 @@ export type Unsub = () => void;
 export interface AppInfo {
   version: string; electron: string; chrome: string; node: string;
   platform: string; ozone: 'wayland' | 'x11' | string; isPackaged: boolean; test: boolean;
-  paths: { data: string; cache: string; config: string; projects: string };
+  paths: { data: string; cache: string; config: string; state: string; projects: string; log: string };
 }
 export type EncoderId = 'h264_nvenc' | 'hevc_nvenc' | 'h264_vaapi' | 'hevc_vaapi' | 'libx264' | 'libx265';
 export interface ToolInfo { path: string; version: string | null }
@@ -1626,7 +1787,8 @@ export interface Capabilities {
   cudaDecode: boolean;
   vaapiDevice: string | null;      // e.g. /dev/dri/renderD128
   gpu: { nvidiaSmi: string | null };
-  emojiFont: boolean;
+  emojiFont: boolean;              // system Noto Color Emoji present (informational; the bundled COLRv1 font is always used)
+  // Cached in capabilities.json, keyed by the ffmpeg binary's path + size + mtime and the NVIDIA driver version.
   tools: { whisper: ToolInfo | null; piper: ToolInfo | null; espeak: ToolInfo | null; flite: boolean; aubio: ToolInfo | null }; // P1 consumers
 }
 export interface Settings {
@@ -1641,6 +1803,9 @@ export interface Settings {
   lastExportDir: string | null;
   shortcuts: Record<string, string[]>;   // overrides by action id (P1 UI)
   uiScale: number;                 // 0.8..1.5
+  avOffsetMs: number;              // −500..500, default 0; added to the audio clock (Bluetooth/HDMI latency)
+  cacheLimitGB: number;            // default 20 (§10.5)
+  layout: { preset: 'default' | 'large-player' | 'large-timeline'; sizes: Record<string, Record<string, number>> }; // splitter sizes per preset
 }
 export interface ProjectSummary {
   id: ID; name: string; createdAt: string; modifiedAt: string;
@@ -1650,11 +1815,16 @@ export interface ProjectSummary {
 }
 export interface TrashedProject extends ProjectSummary { deletedAt: string }
 export interface CreateProjectInit { name?: string; aspect?: string; width?: number; height?: number; fps?: Rational }
+/** Sent with every save, so main maintains projects/index.json (home list, cache references) without parsing the project. */
+export interface ProjectHeader {
+  name: string; modifiedAt: string; duration: Ticks; width: number; height: number; aspect: string;
+  assets: { path: string; fingerprint: string }[];
+}
 export interface SaveResult { ok: true; modifiedAt: string; bytes: number }
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled';
 export interface JobInfo {
-  id: ID; type: 'transcode' | 'thumbs' | 'peaks' | 'stretch' | 'frame' | 'export' | 'ai';
+  id: ID; type: 'transcode' | 'thumbs' | 'peaks' | 'audio' | 'frame' | 'export' | 'ai';
   assetId: ID | null; label: string; status: JobStatus; progress: number; error: string | null;
 }
 export interface ThumbSheet {
@@ -1668,9 +1838,15 @@ export interface MediaDerived {
   assetId: ID; fingerprint: string;
   missing: boolean;
   preview: { source: 'original' | 'transcode'; status: JobStatus; progress: number;
-             url: string | null; reason: string | null; error: string | null };
+             url: string | null;                 // versioned: changes whenever the file behind it changes
+             interim: 'original' | 'placeholder' | null;   // what to show while a copy is made (§10.1)
+             color: { matrix: 'bt709' | 'bt601' | 'bt2020'; range: 'tv' | 'pc' };  // of the file at `url`
+             reason: string | null; error: string | null };
+  /** One entry per asset.audioStreams element: where the preview reads that stream (§10.1). */
+  audio: { ordinal: number; source: 'original' | 'derived'; status: JobStatus;
+           url: string | null; track: number /* audio track inside url: ordinal for the original, 0 for a WAV */ }[];
   thumbs: ThumbSheet[];            // available tiers
-  peaks: { status: JobStatus; url: string | null } | null;
+  peaks: { status: JobStatus; url: string | null } | null;   // default stream
 }
 export interface ImportResult { path: string; asset: MediaAsset | null; error: { code: string; message: string } | null }
 export interface FontFamily { family: string; styles: string[]; source: 'bundled' | 'system' }
@@ -1686,6 +1862,8 @@ export interface ExportRequest {
   bitrate: { mode: 'lower' | 'recommended' | 'higher' } | { mode: 'custom'; kbps: number; rc: 'vbr' | 'cbr' };
   audio: { enabled: boolean; kbps: 128 | 192 | 256 | 320 };
   range: { start: Ticks; end: Ticks } | null;
+  colorSpace: 'rec709-sdr';             // P2 adds 'rec2020-hlg' | 'rec2020-pq'
+  debug?: { stillsAt: Ticks[]; outDir: string };  // LINCUT_TEST only (T-PARITY): pre-encode RGBA stills
 }
 export interface ExportProgress {
   jobId: ID;
@@ -1697,7 +1875,11 @@ export interface ExportProgress {
 }
 /** Main → export window payload. */
 export interface ExportJob { jobId: ID; request: ExportRequest; ffmpeg: string; ffprobe: string; tmpDir: string;
-  encoderChain: EncoderId[]; assets: Record<ID, { path: string; derivedReversed: string | null }>; cudaDecode: boolean }
+  encoderChain: EncoderId[];            // already filtered by capability and by the output size limits (§9.3)
+  assets: Record<ID, { path: string; derivedReversed: string | null;
+                       derivedAudio: Record<string, string> /* cache WAV paths by name (stretched_…, processed_…) */ }>;
+  fonts: { family: string; url: string }[];   // namespaced faces to register (bundled + project), resolved by main
+  cudaDecode: boolean }
 
 /* ───────── API exposed as window.lincut ───────── */
 export interface LinCutApi {
@@ -1708,6 +1890,11 @@ export interface LinCutApi {
     setSettings(patch: Partial<Settings>): Promise<Settings>;          // app:set-settings
     openExternal(url: string): Promise<void>;                          // app:open-external (https only)
     showItemInFolder(path: string): Promise<void>;                     // app:show-item
+    openPath(path: string): Promise<void>;                             // app:open-path (Play after export; existing files only)
+    gpuInfo(): Promise<{ featureStatus: Record<string, string>; info: unknown }>; // app:gpu-info (diagnostics)
+    log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void; // app:log (send)
+    cacheInfo(): Promise<{ bytes: number; limitBytes: number; entries: number }>; // app:cache-info
+    clearCache(): Promise<{ freedBytes: number }>;                     // app:clear-cache (§10.5)
     relaunch(): Promise<void>;                                         // app:relaunch
     quit(): void;                                                      // app:quit (send)
     onOpenProject(cb: (projectId: ID) => void): Unsub;                 // event app:open-project (file association / CLI)
@@ -1728,8 +1915,9 @@ export interface LinCutApi {
   projects: {
     list(): Promise<ProjectSummary[]>;                                 // projects:list
     create(init: CreateProjectInit): Promise<Project>;                 // projects:create
-    load(id: ID): Promise<Project>;                                    // projects:load   (migrates; registers assets)
-    save(project: Project, opts?: { snapshot?: boolean }): Promise<SaveResult>; // projects:save (atomic)
+    load(id: ID): Promise<{ json: string; fromSnapshot: string | null }>; // projects:load: raw JSON; the renderer migrates, then calls
+                                                                       // media.register. fromSnapshot names the snapshot used when project.json was unreadable
+    save(id: ID, json: string, header: ProjectHeader, opts?: { snapshot?: boolean }): Promise<SaveResult>; // projects:save (atomic)
     rename(id: ID, name: string): Promise<void>;                       // projects:rename
     duplicate(id: ID): Promise<ProjectSummary>;                        // projects:duplicate
     trash(id: ID): Promise<void>;                                      // projects:trash
@@ -1738,17 +1926,19 @@ export interface LinCutApi {
     purge(id: ID): Promise<void>;                                      // projects:purge
     setCover(id: ID, jpeg: Uint8Array): Promise<void>;                 // projects:set-cover (≤ 640 px wide JPEG)
     snapshots(id: ID): Promise<{ file: string; at: string }[]>;        // projects:snapshots
-    restoreSnapshot(id: ID, file: string): Promise<Project>;           // projects:restore-snapshot
+    restoreSnapshot(id: ID, file: string): Promise<{ json: string }>;  // projects:restore-snapshot
   };
   media: {
     pathForFile(file: File): string;                                   // preload-only (webUtils.getPathForFile), synchronous
     import(projectId: ID, paths: string[]): Promise<ImportResult[]>;  // media:import
     register(projectId: ID, assets: MediaAsset[]): Promise<MediaDerived[]>; // media:register (on project open)
-    relink(projectId: ID, assetId: ID, newPath: string): Promise<MediaAsset>; // media:relink (fingerprint must match unless force)
+    relink(projectId: ID, assetId: ID, newPath: string, opts?: { force?: boolean }): Promise<MediaAsset>; // media:relink (fingerprint must match unless force)
     derived(assetIds: ID[]): Promise<MediaDerived[]>;                  // media:derived
     requestTranscode(assetId: ID, reason: string): Promise<void>;      // media:request-transcode
-    peaks(assetId: ID): Promise<PeaksData>;                            // media:peaks
-    stretchedAudio(assetId: ID, rate: number): Promise<{ url: string | null; jobId: ID | null }>; // media:stretched-audio
+    peaks(assetId: ID, stream?: number): Promise<PeaksData>;           // media:peaks (default stream 0)
+    stretchedAudio(assetId: ID, stream: number, rate: number): Promise<{ url: string | null; jobId: ID | null }>; // media:stretched-audio
+    // P1, shape reserved: processedAudio(assetId, stream, fx: AudioFx) → { url, jobId } (media:processed-audio, D20).
+    // Main builds the filter chain from the structured AudioFx; it never accepts a filter string from the renderer.
     extractFrame(projectId: ID, assetId: ID, at: Ticks): Promise<MediaAsset>; // media:extract-frame (generated image asset)
     listFonts(): Promise<FontFamily[]>;                                // media:list-fonts
     onDerived(cb: (d: MediaDerived) => void): Unsub;                   // event media:derived
@@ -1763,6 +1953,10 @@ export interface LinCutApi {
     cancel(jobId: ID): Promise<void>;                                  // export:cancel
     onProgress(cb: (p: ExportProgress) => void): Unsub;                // event export:progress
   };
+  /** Present only when LINCUT_TEST=1. */
+  test?: {
+    setNextDialogResult(result: string[] | string | null): Promise<void>; // test:set-next-dialog-result
+  };
 }
 
 /* ───────── export window ↔ main (export window has nodeIntegration; uses ipcRenderer directly) ───────── */
@@ -1771,14 +1965,18 @@ export interface LinCutApi {
 // exportwin:done       (win→main, send)     { jobId, outputPath }
 // exportwin:error      (win→main, send)     { jobId, code, message, log }
 // exportwin:cancel     (main→win, send)     { jobId }
+// exportwin:pids       (win→main, send)     { jobId, pids: number[] }   on every child spawn and exit (§9.4 crash safety)
 
 /* ───────── media:// URL scheme (main protocols.ts) ───────── */
 // media://asset/<assetId>/original              original file (allowlisted)
-// media://asset/<assetId>/preview               original if previewSafe else cache preview.mp4
-// media://asset/<assetId>/stretched/<rate>      stretched audio
+// media://asset/<assetId>/preview?v=<version>   original if previewSafe else cache preview.<v>.mp4 (v changes with the file)
+// media://asset/<assetId>/audio/<ordinal>?v=<version>             original file or derived audio_<ordinal>.wav
+// media://asset/<assetId>/stretched/<ordinal>/<rate>?v=<version>  stretched WAV
+// media://asset/<assetId>/font                  imported font file (P1, kind 'font')
 // media://cache/<fingerprint>/<file>            thumbs/peaks (cache dir only)
 // media://project/<projectId>/<relpath>         cover.jpg, media/* (project dir only)
 // All responses: Accept-Ranges, correct 206/416, Access-Control-Allow-Origin: *, Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges
+// The allowlist is cleared when a project closes and rebuilt by media.register when one opens.
 
 declare global { interface Window { lincut: LinCutApi } }
 ```
@@ -1789,7 +1987,7 @@ P1 additions go in an `ai` namespace (`ai:transcribe`, `ai:tts`, `ai:silences`, 
 
 ## 12. Persistence
 
-- **Format:** `project.json`, UTF-8, with 2-space indentation in snapshots and minified for autosave. `schemaVersion` is 1.
+- **Format:** `project.json`, UTF-8, with 2-space indentation in snapshots and minified for autosave. `schemaVersion` is 1. The renderer serializes and parses; main never parses or re-serializes a project on save or load (D16).
 - **Migrations:** `shared/model/migrate.ts` exports `migrate(raw): Project`, which applies `v(n) → v(n+1)` steps. Unknown future versions are opened **read-only**, with a banner.
 - **Atomic save** (main):
   1. Write `project.json.tmp`.
@@ -1800,14 +1998,18 @@ P1 additions go in an `ai` namespace (`ai:transcribe`, `ai:tts`, `ai:silences`, 
 - **Autosave** (renderer `src/store/autosave.ts`):
   - Subscribes to `project` changes and saves 2 s after the last change, and at least every 10 s while changes keep coming.
   - Also saves on: leaving the editor, `win:close-requested`, before export, and Ctrl+S (immediate, with a "Saved" toast).
+  - While playing, or while a gesture is open, it waits (at most 10 s, then saves between frames) and saves on pause, so `JSON.stringify` of a large project does not land in the middle of playback.
+  - It writes `modifiedAt` into the serialized copy only, never into the store, and calls `projects.save(id, json, header)`.
   - The title bar shows "Saving…" or "Saved · 12:04".
 - **Snapshots:** every 5 minutes of editing, and on project open, `snapshots/project-<ISO>.json`. Keep the last 20.
-- **Crash recovery:** `project.json` is always at most about 2 s old. On open, if `project.json` fails to parse, offer the newest valid snapshot.
+- **Crash recovery:** `project.json` is always at most about 2 s old (10 s during playback). On open, if `project.json` fails to parse, offer the newest valid snapshot. Undo history is not persisted.
+- **One writer:** the single-instance lock (§2.2) guarantees that only one process writes a project or the cache.
 - **Media references:**
   - `mediaPolicy: 'reference'` (default) keeps absolute paths.
   - `'copy'` copies imports into `<project>/media/` (shown as a toggle in project settings).
   - On load, a missing path triggers a search, by the same basename and fingerprint, in the original folder, the project folder and the user's last import folder. If nothing is found, the asset is marked `missing` and the editor shows a relink banner.
-- **Home list:** main scans `projects/*/project.json`, reading only the header fields with a streaming JSON reader for big files, and caches the summaries in `projects/index.json`, invalidated by mtime.
+  - Missing system fonts are reported the same way (§10.6).
+- **Home list:** main keeps `projects/index.json` from the `ProjectHeader` sent with every save. A project without an index entry (copied in by hand) is read once with a streaming JSON reader in the CPU worker; entries are invalidated by mtime.
 - **Cover:** generated from the frame at `cover.time` (default 0) by `previewEngine.renderStill` (640 px wide JPEG, quality 0.8). It is written via `projects.setCover` on editor close and after each export.
 
 ---
@@ -1821,7 +2023,7 @@ The theme is **"LinCut Night"**. It is dark only in v1, dense, with 1 px separat
 > - **Colours.** The CSS **token names** below are the contract. Where UI-REFERENCE.md §11 defines a value, it overrides the value here; in particular its accent is violet `#7c6cff` rather than mint, and its clip colours apply too.
 > - **This spec governs** the data model, architecture, IPC, tests and the **shortcut map in §14**, which is the research-verified CapCut consensus.
 >
-> Known conflicts, resolved in favour of §14: magnet is **P** (not Shift+M), linkage is **`** (not Ctrl+L), Shift+←/→ jumps **5 frames** (not 1 s), and **K** is shuttle-stop (keyframe-at-playhead is offered as **Alt+Shift+K**). Copy/paste attributes **Ctrl+Shift+C / Ctrl+Shift+V** comes from UI-REFERENCE.md and is adopted as P1.
+> Known conflicts, resolved in favour of §14: magnet is **P** (not Shift+M), linkage is **`** (not Ctrl+L), Shift+←/→ jumps **5 frames** (not 1 s), and **K** is shuttle-stop (keyframe-at-playhead is offered as **Alt+Shift+K**). Copy/paste attributes **Ctrl+Shift+C / Ctrl+Shift+V** comes from UI-REFERENCE.md and is adopted as P1. Mouse wheel over the timeline: the plain wheel scrolls tracks **vertically** and Shift/Alt+wheel scrolls horizontally (R§3.7 and R§4 consensus; UI-REFERENCE.md §7 says the opposite). A horizontal wheel or touchpad delta (`deltaX`) always scrolls horizontally.
 >
 > Any further conflict goes into `docs/CHANGES.md` for the architect to decide.
 
@@ -1910,7 +2112,7 @@ The theme is **"LinCut Night"**. It is dark only in v1, dense, with 1 px separat
 - Vertical: asset|player at a default width of 340 (min 260, max 560); player|inspector at 320 (min 280, max 520).
 - Horizontal: upper|timeline at 58% upper (upper min 320 px, timeline min 220 px).
 - Hit area is 6 px with a 1 px visible `--lc-border` line, which turns `--lc-accent` on hover and drag. Double-click resets to the default.
-- Sizes persist per layout preset in `window-state.json`.
+- Sizes persist per layout preset in `settings.layout` (through `app.setSettings`, debounced). Window bounds stay in `window-state.json`, written by main.
 
 **Layout presets** (TopBar ▦):
 
@@ -1941,9 +2143,9 @@ The theme is **"LinCut Night"**. It is dark only in v1, dense, with 1 px separat
 | Audio | Imported audio; P1 adds sound effects from a bundled CC0 pack |
 | Text | A "Default text" card plus 8 style presets (stroke, background, shadow combos); P1 caption tools |
 | Stickers | Emoji: 9 category chips plus search; 40×40 cells |
-| Effects | Grouped by category (§15.2), with an animated hover preview rendered live by the compositor on a 104×58 sample |
-| Transitions | Grouped (§15.3); hover plays the transition on two sample frames |
-| Filters | Grouped (§15.1); the thumbnail is the preset applied to the selected clip's frame (or a sample image) |
+| Effects | Grouped by category (§15.2), with an animated hover preview on a 104×58 sample frame from `assets/samples/`, rendered by `previewEngine.renderTile` on the preview's own context (cards never create WebGL contexts, §7.3) |
+| Transitions | Grouped (§15.3); hover plays the transition on two sample frames (`renderTile`) |
+| Filters | Grouped (§15.1); the thumbnail is the preset applied to the selected clip's frame, or a sample image (`renderTile`) |
 | Adjustment | A "+ Adjustment layer" card |
 
 - **Adding:**
@@ -1958,7 +2160,7 @@ The theme is **"LinCut Night"**. It is dark only in v1, dense, with 1 px separat
   - **Selection gizmo:** a 1.5 px white bounding box; 8 px square corner handles (white fill, 1 px `#000` 30% stroke); a rotate handle (a 14 px circle 24 px below the bottom centre); and edge handles for stretch (Shift = non-uniform).
   - **Snap guides:** 1 px `--lc-snap` lines at canvas centre and edges and other layers' centres and edges, within 6 screen px.
   - **Mask gizmo:** dashed outline, a centre dot, size handles, a rotation handle and a feather handle (an arrow perpendicular to the edge).
-  - **Crop dialog:** a modal 860×600 with the source frame, a crop rectangle, ratio chips (Free, Original, 16:9, 9:16, 1:1, 4:3, 3:4, 4:5), a rotate slider (−45..45) and Reset/Cancel/Confirm.
+  - **Crop dialog:** opened through `editorStore.modal = {kind:'crop', clipId}` from the inspector, the toolbar or C. A modal 860×600 with the source frame, a crop rectangle, ratio chips (Free, Original, 16:9, 9:16, 1:1, 4:3, 3:4, 4:5), a rotate slider (−45..45) and Reset/Cancel/Confirm.
 - **Controls** (40 px):
   - Left: timecode (13 px mono: current `--lc-text-1`, " / " and total `--lc-text-3`).
   - Centre: a play/pause 32 px circle button.
@@ -1977,10 +2179,10 @@ The theme is **"LinCut Night"**. It is dark only in v1, dense, with 1 px separat
 | Selection | Tabs (sub-tabs) |
 |---|---|
 | None | **Project**: name, ratio, resolution (W×H read-only plus "Custom…"), fps, background (Color/Blur 1–4/Image), media policy, "Modify" |
-| Video | **Video** (Basic: Transform, Blend & Opacity, Crop button, Flip/Rotate buttons · Mask · Chroma key) · **Audio** · **Speed** · **Adjust** · **Filter** · **Effects** (stack with enable, reorder, remove; params) · **Animation** (P1) |
+| Video | **Video** (Basic: Transform with 6 align-to-canvas buttons, Blend & Opacity, Crop button, Flip/Rotate buttons · **Canvas**: this clip's background, main track only: Default/Colour/Blur 1–4/Image, plus Apply to all · Mask · Chroma key) · **Audio** · **Speed** · **Adjust** (incl. Whites/Blacks) · **Filter** · **Effects** (stack with enable, reorder, remove; params) · **Animation** (P1) |
 | Image | Same as Video, minus Audio and Speed |
 | Audio | **Audio**: Volume, Fade in, Fade out, Mute · **Speed** |
-| Text | **Text**: content textarea (4 rows), font, style, colour, spacing, alignment, Stroke, Background, Shadow sections, Transform, Blend & Opacity · **Animation** (In / Out / Loop grids of 64×40 preset tiles, duration slider 0.1–(clip/2) s, loop speed) |
+| Text | **Text**: content textarea (4 rows; typing coalesces into one undo step), font (missing system fonts marked), style (B/I/U/S), colour, spacing, alignment, Stroke, Background, Shadow sections, Transform, Blend & Opacity · **Animation** (In / Out / Loop grids of 64×40 preset tiles, duration slider 0.1–(clip/2) s, loop speed) |
 | Sticker | **Sticker**: Transform, Blend & Opacity · **Animation** |
 | Effect clip | **Effect**: type name, params |
 | Filter clip | **Filter**: preset picker, intensity |
@@ -2024,7 +2226,8 @@ The theme is **"LinCut Night"**. It is dark only in v1, dense, with 1 px separat
 - **Snapping indicator:** a 1 px `--lc-snap` vertical line across all tracks while snapped.
 - **Drag ghost:** 60% opacity with a 1.5 px `--lc-accent` outline. When a new track would be created, a 2 px `--lc-accent` insertion line spans the gap between tracks.
 - **Marquee:** `--lc-marquee-fill` with a 1 px `--lc-marquee-stroke`.
-- **Zoom:** 2 to 2400 px per second. Ctrl+wheel zooms around the cursor; plain wheel scrolls vertically; Shift/Alt+wheel scrolls horizontally. Fit = project duration in 90% of the width.
+- **Zoom:** 2 to 2400 px per second. Ctrl+wheel zooms around the cursor; plain wheel scrolls vertically; Shift/Alt+wheel and touchpad `deltaX` scroll horizontally. Fit = project duration in 90% of the width.
+- **Length and empty state:** the scrollable area always extends at least 30 s past the last clip. An empty main track shows a dashed lane with a film glyph and "Drag media here to start" (UI-REFERENCE.md §7, in our own wording).
 - **Rendering:** clips, ruler, filmstrips and waveforms draw on one `<canvas>` (DPR-aware) and redraw only on change or while playing. Headers are DOM. **Budget:** 500 clips at 60 fps while scrolling.
 
 ### 13.3 Home screen
@@ -2072,7 +2275,7 @@ The theme is **"LinCut Night"**. It is dark only in v1, dense, with 1 px separat
   - **About & Diagnostics:** versions, ffmpeg path and capabilities table, encoders tested ✓/✗, WebGL renderer string, WebCodecs probe results, emoji font check, a "Copy report" button.
 - **Common components** (W7, with these props as the contract):
   - `<PropertyRow label prop? value min max step unit onChange onCommit keyframe?: {state:'none'|'other'|'here', onToggle, onPrev, onNext} onReset />`
-    - `onChange` fires during a drag, inside a transaction (W9 calls `begin`/`update`); `onCommit` fires on release.
+    - `onChange` fires during a drag, inside a transaction (W9 calls `begin`/`update`); `onCommit` fires on release. Typing in the value field commits once, on Enter or blur.
   - `<Slider>`, `<NumberField>` (drag-scrub, wheel, arrow keys; Shift ×10, Alt ×0.1).
   - `<ColorField>`: a swatch plus popover with HSV square, hue/alpha bars, a hex input, the last 8 colours and an eyedropper button (the eyedropper is W5, injected as a prop).
   - `<Select>`, `<Tabs>`, `<Toggle>`, `<Checkbox>`, `<Tooltip>` (600 ms delay, 11 px, `--lc-bg-elevated`), `<Menu>`/`<ContextMenu>` (items 28 px, shortcut hint right-aligned in `--lc-text-3`), `<Toast>` (bottom-centre, 3 s), `<Splitter>`.
@@ -2084,7 +2287,8 @@ The theme is **"LinCut Night"**. It is dark only in v1, dense, with 1 px separat
 - **Implementation:** `src/shortcuts/keymap.ts` (W7) defines `{actionId, keys: string[], scope, tier}`.
 - **Matching:** keys match on `event.code` for physical keys (`Backquote`, `BracketLeft`…), with modifiers.
 - **Scopes:** `global`, `editor` (editor screen, no text input focused), `timeline` (editor scope plus the pointer or focus is in the timeline), `player`, `text` (inline text editing: only Esc and Ctrl+Enter are handled).
-- **Text inputs:** the editor shortcuts are suppressed while an `<input>`, `<textarea>` or contenteditable has focus, except Ctrl+S, Ctrl+Z and Ctrl+Shift+Z, which then act on the field natively.
+- **Text inputs:** the editor shortcuts are suppressed while an `<input>`, `<textarea>`, contenteditable, or an element with role `slider`, `spinbutton`, `listbox`, `menu` or `combobox` has focus (those handle arrows and Space themselves), except Ctrl+S, Ctrl+Z and Ctrl+Shift+Z, which then act on the field natively.
+- **Dispatch:** a key runs an action through `runAction(id)` (§4.2); the keymap never calls commands or the engine directly.
 
 | Action | Keys | Scope | Tier |
 |---|---|---|---|
@@ -2149,6 +2353,8 @@ The theme is **"LinCut Night"**. It is dark only in v1, dense, with 1 px separat
 **Notes:**
 - Alt+drag duplicates in CapCut, but on GNOME Alt+drag moves windows. LinCut therefore uses **Ctrl+drag**.
 - Settings has no default key; it is reached from the Menu and the top-bar gear.
+- Electron's default application menu is removed (§2.2), so Ctrl+W, Ctrl+R and Ctrl+= / Ctrl+− reach this map instead of closing the window, reloading or zooming the page (T-MENU).
+- Pointer clicks on toolbar buttons do not take focus (§8.5 item 10), so Space after a click plays (T-SPACE).
 - The cheat sheet (Ctrl+/) is a modal that lists this table grouped by scope.
 
 ---

@@ -501,6 +501,27 @@ export class TimelineController {
     })
   }
 
+  /** Client-space rectangle of a clip as currently drawn (tests, tooltips). Null when not laid out or scrolled away. */
+  clipClientRect(clipId: ID): { x: number; y: number; width: number; height: number } | null {
+    const p = this.project()
+    const c = p?.clips[clipId]
+    const canvas = this.canvas
+    if (!p || !c || !canvas) return null
+    const row = this.layout.byTrack.get(c.trackId)
+    if (!row) return null
+    const r = canvas.getBoundingClientRect()
+    const x0 = Math.max(0, timeToX(c.start, this.view))
+    const x1 = Math.min(this.view.width, timeToX(c.start + c.duration, this.view))
+    if (x1 <= x0) return null
+    return { x: r.left + x0, y: r.top + rowScreenY(row, this.view), width: x1 - x0, height: row.h }
+  }
+
+  /** Client x of timeline time `t` (tests). */
+  timeClientX(t: Ticks): number {
+    const r = this.canvas?.getBoundingClientRect()
+    return (r?.left ?? 0) + timeToX(t, this.view)
+  }
+
   /* ───────── hit testing ───────── */
 
   private local(e: { clientX: number; clientY: number }): { x: number; y: number } {

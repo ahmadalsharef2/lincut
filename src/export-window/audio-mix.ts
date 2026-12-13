@@ -61,6 +61,7 @@ export async function mixAudio(o: MixOptions): Promise<string | null> {
     const args = buildAudioDecoderArgs({
       path, seekSec: Math.max(0, startSec), durSec: ((a.s1 - a.s0) / SR) * a.seg.rate + 0.05,
       streamIndex: asset.audio!.streamIndex, rate: a.seg.rate, preservePitch: a.seg.preservePitch,
+      channels: asset.audio!.channels,
     })
     a.proc = spawnTracked(o.job.ffmpeg, args)
     a.reader = new ExactReader(a.proc.proc.stdout, 4 * 1024 * 1024)

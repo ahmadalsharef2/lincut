@@ -1,7 +1,8 @@
 // Timeline panel (SPEC §13.2, docs/UI-REFERENCE.md §7–8): toolbar, DOM track headers and one canvas.
 import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
 import { openContextMenu } from '../common'
-import { TimelineController } from './controller'
+import { TimelineController, getTimelineController } from './controller'
+import { registerTestHook } from '../../testing/hooks'
 import { TimelineToolbar } from './Toolbar'
 import { TrackHeaders } from './TrackHeaders'
 import { clipMenuEntries } from './clipMenu'
@@ -9,6 +10,10 @@ import './timeline.css'
 
 export { timelineActions } from './actions'
 export { getTimelineController } from './controller'
+
+// Test hooks (SPEC §4.2): where a clip / a time is on screen, so e2e tests can click the real canvas.
+registerTestHook('timelineClipRect', ((clipId: string) => getTimelineController()?.clipClientRect(clipId) ?? null) as never)
+registerTestHook('timelineTimeX', ((t: number) => getTimelineController()?.timeClientX(t) ?? null) as never)
 
 // Timeline-scope keys (Ctrl+A, [ ], Alt+←/→ …) are dispatched by src/shortcuts while focus or the pointer is
 // inside [data-pane="timeline"] (EditorScreen); they call the same commands as `timelineActions`.

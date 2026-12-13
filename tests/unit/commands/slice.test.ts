@@ -34,7 +34,7 @@ describe('vertical slice through the store', () => {
     const store = await import('../../../src/store')
     const st = store.useProjectStore.getState()
     st.load(createProject({ name: 'slice' }))
-    const ok = (r: { ok: boolean; error?: string }) => { expect(r.error ?? 'ok').toBe('ok'); return r }
+    const ok = (r: { ok: boolean; error?: string; createdIds?: string[] }) => { expect(r.error ?? 'ok').toBe('ok'); return r }
     ok(st.apply(addAssets, { assets: [mk('clip', 'video', 10), mk('music', 'audio', 30), mk('photo', 'image', 0)] }))
     ok(st.apply(insertMediaClip, { assetId: 'clip', target: 'auto', at: 0 }))
     ok(st.apply(insertMediaClip, { assetId: 'photo', target: 'auto', at: S(10) }))

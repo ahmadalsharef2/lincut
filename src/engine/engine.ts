@@ -380,6 +380,44 @@ export class PreviewEngineImpl implements PreviewEngine {
     return { ...this.stats, decodeQueue: this.pool.pendingSeeks }
   }
 
+  /**
+   * Diagnostics/tests: level of what the preview is sending to the speakers, measured on the
+   * master bus for `ms` milliseconds (AnalyserNode is an automatic pull node, so it needs no output).
+   */
+  async measureAudio(ms = 500): Promise<{ state: string; rmsDb: number; peak: number }> {
+    const ctx = this.clock.audio()
+    const master = this.clock.masterGain()
+    if (!ctx || !master) return { state: 'unavailable', rmsDb: -Infinity, peak: 0 }
+    const an = ctx.createAnalyser()
+    an.fftSize = 2048
+    master.connect(an)
+    const buf = new Float32Array(an.fftSize)
+    let sum = 0
+    let n = 0
+    let peak = 0
+    const t0 = performance.now()
+    try {
+      while (performance.now() - t0 < ms) {
+        await new Promise((r) => setTimeout(r, 40))
+        an.getFloatTimeDomainData(buf)
+        for (let i = 0; i < buf.length; i++) {
+          const v = buf[i]
+          sum += v * v
+          if (Math.abs(v) > peak) peak = Math.abs(v)
+        }
+        n += buf.length
+      }
+    } finally {
+      try {
+        master.disconnect(an)
+      } catch {
+        // already disconnected
+      }
+    }
+    const rms = n ? Math.sqrt(sum / n) : 0
+    return { state: ctx.state, rmsDb: rms > 0 ? 20 * Math.log10(rms) : -Infinity, peak }
+  }
+
   async renderStill(t: Ticks, size?: { width: number; height: number }): Promise<{ width: number; height: number; rgba: Uint8Array }> {
     const project = this.project()
     if (!project || !this.canvas || !this.gl || !this.compositor) throw new Error('preview is not attached')

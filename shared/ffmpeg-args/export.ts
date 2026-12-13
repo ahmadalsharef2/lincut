@@ -203,6 +203,8 @@ export interface AudioDecoderArgsInput {
   streamIndex: number;              // absolute ffprobe stream index
   rate: number;
   preservePitch: boolean;
+  /** Source channel count. Mono is up-mixed at unity (Web Audio's speaker rule, D19); ffmpeg's default is −3 dB. */
+  channels?: number;
 }
 
 /** Decodes one clip's source range to f32le 48 kHz stereo on stdout (§9.4 step 2). */
@@ -212,7 +214,8 @@ export function buildAudioDecoderArgs(o: AudioDecoderArgsInput): string[] {
     : o.preservePitch
       ? atempoChain(o.rate)
       : ['aresample=48000', `asetrate=${Math.round(48000 * o.rate)}`];
-  const af = [...tempo, 'aresample=48000', 'aformat=sample_fmts=flt:channel_layouts=stereo'];
+  const upmix = o.channels === 1 ? ['pan=stereo|c0=c0|c1=c0'] : [];
+  const af = [...upmix, ...tempo, 'aresample=48000', 'aformat=sample_fmts=flt:channel_layouts=stereo'];
   return [
     '-hide_banner', '-nostdin', '-nostats', '-v', 'error',
     ...(o.seekSec > 0 ? ['-ss', sec(o.seekSec)] : []),

@@ -400,10 +400,18 @@ function drawWave(
       if (a < mn) mn = a
       if (b > mx) mx = b
     }
-    const up = Math.min(height / 2, (mx / 127) * half)
-    const dn = Math.min(height / 2, (-mn / 128) * half)
+    const up = Math.min(height / 2, waveScale(mx / 127) * half)
+    const dn = Math.min(height / 2, waveScale(-mn / 128) * half)
     ctx.fillRect(x, mid - up, 1, Math.max(1, up + dn))
   }
+}
+
+/** Peak amplitude (0..1) → display height (0..1) on a 48 dB log scale, so quiet music is still readable. */
+const WAVE_RANGE_DB = 48
+function waveScale(a: number): number {
+  if (a <= 0) return 0
+  const db = 20 * Math.log10(Math.min(1, a))
+  return Math.max(0, (db + WAVE_RANGE_DB) / WAVE_RANGE_DB)
 }
 
 function drawBadges(
